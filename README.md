@@ -4,6 +4,16 @@ Gearbox 是一个 Go 命令行工具。命令格式为 `gearbox 业务 [模块] 
 
 ## 安装
 
+### 交给 Agent 安装
+
+复制下面这句话给你的 Agent。
+
+```text
+请从 https://github.com/tianyl1984/gearbox/releases/latest/download/gearbox-skill.zip 下载 Gearbox Skill，将解压后的 gearbox 文件夹安装到你的用户级 Skills 目录，读取其中的 SKILL.md 并按当前系统安装 Gearbox CLI，最后用 gearbox --help 验证安装结果。
+```
+
+### 从源码安装
+
 使用 Go 1.22 或更高版本，在项目根目录执行以下命令。确保 `~/.local/bin` 已加入 `PATH`。
 
 ```sh
@@ -154,7 +164,7 @@ go vet ./...
 | Windows ARM64 | `gearbox-windows-arm64.zip` | `gearbox.exe` |
 | macOS Intel | `gearbox-darwin-amd64.zip` | `gearbox` |
 | macOS Apple 芯片 | `gearbox-darwin-arm64.zip` | `gearbox` |
-| Skill（通用） | `gearbox-skill.zip` | `gearbox/SKILL.md` 和 `gearbox/references/` |
+| Skill（通用） | `gearbox-skill.zip` | `gearbox/SKILL.md`、业务文档 `references/` 和安装脚本 `scripts/` |
 
 脚本可以按附件名[下载最新版](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)。在 Apple 芯片 Mac 上可用以下命令下载 CLI。
 
