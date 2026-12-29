@@ -81,11 +81,12 @@ func TestUpdatePair(t *testing.T) {
 		"gearbox/scripts/install.sh":    []byte("mac"),
 		"gearbox/scripts/install.ps1":   []byte("windows"),
 	})
-	api := []byte(fmt.Sprintf(`{"tag_name":"%s","assets":[{"name":"%s","digest":"sha256:%x"},{"name":"gearbox-skill.zip","digest":"sha256:%x"}]}`,
+	manifest := []byte(fmt.Sprintf(`{"version":"%s","checksums":{"%s":"%x","gearbox-skill.zip":"%x"}}`,
 		tag, cliName, sha256.Sum256(cliZip), sha256.Sum256(skillZip)))
 
 	for _, tc := range []struct{ name, failure string }{
-		{"update", ""}, {"already current", ""}, {"bad digest", "SHA-256"},
+		{"update", ""}, {"already current", ""}, {"bad skill digest", "gearbox-skill.zip 的 SHA-256 校验失败"},
+		{"bad CLI digest", cliName + " 的 SHA-256 校验失败"},
 		{"download error", "404"}, {"rollback after verification", "版本校验失败"},
 		{"bad release", "无效"}, {"CLI moved during download", "安装目标已变更"},
 	} {
@@ -119,18 +120,21 @@ func TestUpdatePair(t *testing.T) {
 				status := http.StatusOK
 				var body []byte
 				switch url {
-				case latestURL:
-					body = api
+				case "https://github.com/tianyl1984/gearbox/releases/latest/download/gearbox-version.json":
+					body = manifest
 					if tc.name == "bad release" {
-						body = []byte(`{"tag_name":"../evil"}`)
+						body = bytes.Replace(manifest, []byte(tag), []byte("../evil"), 1)
 					}
 				case downloadURL + tag + "/gearbox-skill.zip":
 					body = skillZip
-					if tc.name == "bad digest" {
+					if tc.name == "bad skill digest" {
 						body = []byte("corrupt")
 					}
 				case downloadURL + tag + "/" + cliName:
 					body = cliZip
+					if tc.name == "bad CLI digest" {
+						body = []byte("corrupt")
+					}
 					if tc.name == "CLI moved during download" {
 						oldExe = exe + ".moved"
 						if err := os.Rename(exe, oldExe); err != nil {
@@ -185,6 +189,51 @@ func TestUpdatePair(t *testing.T) {
 			checkFile(t, record, data)
 			if _, err := os.Stat(filepath.Join(dir, "obsolete")); !os.IsNotExist(err) {
 				t.Fatal("old Skill was not replaced")
+			}
+		})
+	}
+}
+
+func TestInvalidManifestStopsBeforeDownloadingArchives(t *testing.T) {
+	validSum := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name, skill, cli, want string
+		status                 int
+	}{
+		{"missing Skill checksum", "", validSum, skillArchive, 200},
+		{"missing CLI checksum", validSum, "", cliArchive, 200},
+		{"truncated checksum", validSum, "ab", cliArchive, 200},
+		{"non-hex checksum", strings.Repeat("z", 64), validSum, skillArchive, 200},
+		{"manifest unavailable", validSum, validSum, "gearbox-version.json", 404},
+		{"forbidden", validSum, validSum, "403", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			dir := filepath.Join(home, "skills", "gearbox")
+			record, _ := json.Marshal(map[string]string{"skill_dir": dir})
+			write(t, filepath.Join(home, ".config", "gearbox", "install.json"), record)
+			write(t, filepath.Join(dir, "SKILL.md"), []byte("---\nname: gearbox\n---\n"))
+			sums := map[string]string{}
+			if tc.skill != "" {
+				sums[skillArchive] = tc.skill
+			}
+			if tc.cli != "" {
+				sums[cliArchive] = tc.cli
+			}
+			data, _ := json.Marshal(map[string]any{"version": "v1.2.3", "checksums": sums})
+			calls := 0
+			client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if calls > 1 || req.URL.String() != manifestURL {
+					t.Fatalf("unexpected request: %s", req.URL)
+				}
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(bytes.NewReader(data))}, nil
+			})}
+			_, err := run(client, filepath.Join(home, "bin", "gearbox"), "v1.0.0")
+			if calls != 1 || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected a single manifest request and %q, got %d and %v", tc.want, calls, err)
 			}
 		})
 	}

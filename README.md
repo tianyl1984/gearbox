@@ -21,7 +21,7 @@ Gearbox 是一个 Go 命令行工具。命令格式为 `gearbox 业务 [模块] 
 | macOS | `/bin/bash ./scripts/install.sh --skill-dir "$(pwd -P)"` | `~/.local/bin/gearbox` |
 | Windows PowerShell 5.1+ | `& .\scripts\install.ps1 -SkillDir (Get-Location).Path` | `%LOCALAPPDATA%\Programs\Gearbox\gearbox.exe` |
 
-旧版用户首次迁移时，请按上面的提示词重新安装一次，完成路径登记。若移动了 Skill 目录，在新目录重新执行安装命令即可。
+从 `v0.0.3` 或更早版本迁移时，待新版 Release 包含 `gearbox-version.json` 后，按上面的提示词重新安装一次即可切换更新方式。若移动了 Skill 目录，在新目录重新执行安装命令即可。
 
 ### 从源码安装
 
@@ -43,7 +43,7 @@ gearbox update
 
 `gearbox --version` 仅读取本地信息，输出如 `{"cli":"v1.2.3","skill":"v1.2.3"}`。未登记、路径失效或 Skill 缺少有效版本时，`skill` 为 `unknown`。
 
-仅在执行 `gearbox update` 时查询 GitHub 最新 Release。请从 Skill 目录之外执行。若任一组件版本不同，命令会使用同一个 Tag 下载两个 ZIP，校验后替换当前执行的 CLI 和整个已登记的 Skill 目录。请将个人文件保存在该目录之外。更新不会读写 Driller 的 `config.json`。
+从 Skill 目录之外执行 `gearbox update`。命令会下载最新 Release 的 [gearbox-version.json](https://github.com/tianyl1984/gearbox/releases/latest/download/gearbox-version.json)，无需 GitHub 令牌或 REST API。若 CLI 或 Skill 版本不同，命令会按文件中的同一个 Tag 下载当前平台的 CLI 和通用 Skill，分别核对 SHA-256，再替换当前执行的 CLI 和整个已登记的 Skill 目录。请将个人文件保存在该目录之外。更新不会读写 Driller 的 `config.json`。
 
 ```json
 {
@@ -53,7 +53,7 @@ gearbox update
 }
 ```
 
-若两个组件均为最新版，返回 `changed: false` 并跳过下载。下载或校验失败会保留原安装，替换或回读失败时会尝试回滚。也可以直接告诉 Agent「请执行 gearbox update 更新 Gearbox，重新读取 SKILL.md 并报告两个组件的版本变化」。
+若两个组件均为最新版，返回 `changed: false` 并跳过两个 ZIP 的下载。版本文件缺失、下载失败或校验失败时保留原安装，替换或回读失败时会尝试回滚。也可以直接告诉 Agent「请执行 gearbox update 更新 Gearbox，重新读取 SKILL.md 并报告两个组件的版本变化」。
 
 ## 配置 Driller
 
@@ -192,13 +192,14 @@ go vet ./...
 
 工作流将同一 Tag 写入 CLI 的 `main.version` 和打包副本中 `SKILL.md` 的 `metadata.version`。仓库中保留 `__VERSION__` 占位符。每个 CLI 压缩包的根目录只有一个可执行文件。附件名使用 Go 的 `gearbox-<GOOS>-<GOARCH>.zip` 格式，不含版本号。
 
-| 平台 | 发布附件 | 解压内容 |
+| 平台或用途 | 发布附件 | 内容 |
 |---|---|---|
 | Windows x64 | `gearbox-windows-amd64.zip` | `gearbox.exe` |
 | Windows ARM64 | `gearbox-windows-arm64.zip` | `gearbox.exe` |
 | macOS Intel | `gearbox-darwin-amd64.zip` | `gearbox` |
 | macOS Apple 芯片 | `gearbox-darwin-arm64.zip` | `gearbox` |
 | Skill（通用） | `gearbox-skill.zip` | `gearbox/SKILL.md`、业务文档 `references/` 和安装脚本 `scripts/` |
+| 更新 | `gearbox-version.json` | `version` 为发布 Tag，`checksums` 按五个 ZIP 的文件名记录各自的 SHA-256 十六进制值 |
 
 脚本可以按附件名[下载最新版](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)。在 Apple 芯片 Mac 上可用以下命令下载 CLI。
 

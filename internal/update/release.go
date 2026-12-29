@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,22 +12,22 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 const (
-	repository  = "tianyl1984/gearbox"
-	latestURL   = "https://api.github.com/repos/" + repository + "/releases/latest"
-	downloadURL = "https://github.com/" + repository + "/releases/download/"
-	maxSize     = 64 << 20
+	releasesURL  = "https://github.com/tianyl1984/gearbox/releases/"
+	manifestURL  = releasesURL + "latest/download/gearbox-version.json"
+	downloadURL  = releasesURL + "download/"
+	cliArchive   = "gearbox-" + runtime.GOOS + "-" + runtime.GOARCH + ".zip"
+	skillArchive = "gearbox-skill.zip"
+	maxSize      = 64 << 20
 )
 
 type release struct {
-	Tag    string `json:"tag_name"`
-	Assets []struct {
-		Name   string `json:"name"`
-		Digest string `json:"digest"`
-	} `json:"assets"`
+	Tag       string            `json:"version"`
+	Checksums map[string]string `json:"checksums"`
 }
 
 func get(client *http.Client, url string, limit int64) ([]byte, error) {
@@ -36,7 +37,7 @@ func get(client *http.Client, url string, limit int64) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub 返回 HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("下载 %s 时 GitHub 返回 HTTP %d", path.Base(url), resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if int64(len(data)) > limit {
@@ -47,32 +48,32 @@ func get(client *http.Client, url string, limit int64) ([]byte, error) {
 
 func latest(client *http.Client) (release, error) {
 	var r release
-	data, err := get(client, latestURL, 2<<20)
+	data, err := get(client, manifestURL, 64<<10)
 	if err != nil {
 		return r, err
 	}
 	if err := json.Unmarshal(data, &r); err != nil || !releaseTag.MatchString(r.Tag) {
-		return r, fmt.Errorf("无效的 GitHub Release 信息")
+		return r, fmt.Errorf("gearbox-version.json 格式或版本号无效")
+	}
+	for _, name := range []string{skillArchive, cliArchive} {
+		sum, err := hex.DecodeString(r.Checksums[name])
+		if err != nil || len(sum) != sha256.Size {
+			return r, fmt.Errorf("gearbox-version.json 中 %s 的 SHA-256 校验值缺失或无效", name)
+		}
 	}
 	return r, nil
 }
 
-// Pin both downloads to the tag from one API response.
+// Pin both downloads to the tag from the same version manifest.
 func (r release) download(client *http.Client, name string) (*zip.Reader, error) {
-	for _, asset := range r.Assets {
-		if asset.Name != name {
-			continue
-		}
-		data, err := get(client, downloadURL+r.Tag+"/"+name, maxSize)
-		if err != nil {
-			return nil, err
-		}
-		if asset.Digest != "" && asset.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(data)) {
-			return nil, fmt.Errorf("%s 的 SHA-256 校验失败", name)
-		}
-		return zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	data, err := get(client, downloadURL+r.Tag+"/"+name, maxSize)
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("Release %s 中找不到 %s", r.Tag, name)
+	if !strings.EqualFold(r.Checksums[name], fmt.Sprintf("%x", sha256.Sum256(data))) {
+		return nil, fmt.Errorf("%s 的 SHA-256 校验失败", name)
+	}
+	return zip.NewReader(bytes.NewReader(data), int64(len(data)))
 }
 
 func unpackCLI(z *zip.Reader, dir, binary string) error {

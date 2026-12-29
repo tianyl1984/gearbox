@@ -98,10 +98,27 @@ jobs:
           (cd "$work" && zip -q -X -r "$output" gearbox)
           unzip -tq dist/gearbox-skill.zip
 
+      - name: Generate version manifest
+        run: |
+          cd dist
+          python3 - gearbox-{windows,darwin}-{amd64,arm64}.zip gearbox-skill.zip <<'PY' > gearbox-version.json
+          import hashlib
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          checksums = {
+              name: hashlib.sha256(Path(name).read_bytes()).hexdigest()
+              for name in sys.argv[1:]
+          }
+          print(json.dumps({"version": os.environ["TAG"], "checksums": checksums}, indent=2))
+          PY
+
       - name: Push tag and publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git push origin "refs/tags/$TAG"
           gh release create "$TAG" --verify-tag --title "Gearbox $TAG" --generate-notes \
-            dist/gearbox-{windows,darwin}-{amd64,arm64}.zip dist/gearbox-skill.zip
+            dist/gearbox-{windows,darwin}-{amd64,arm64}.zip dist/gearbox-skill.zip dist/gearbox-version.json

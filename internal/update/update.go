@@ -81,7 +81,7 @@ func install(client *http.Client, r release, dir, exe string) error {
 	}
 	defer program.cleanup()
 
-	skillZip, err := r.download(client, "gearbox-skill.zip")
+	skillZip, err := r.download(client, skillArchive)
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func install(client *http.Client, r release, dir, exe string) error {
 	} else if v != r.Tag {
 		return fmt.Errorf("Skill 版本 %s 与目标版本不符", v)
 	}
-	cliZip, err := r.download(client, fmt.Sprintf("gearbox-%s-%s.zip", runtime.GOOS, runtime.GOARCH))
+	cliZip, err := r.download(client, cliArchive)
 	if err != nil {
 		return err
 	}
