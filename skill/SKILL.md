@@ -1,20 +1,30 @@
 ---
 name: gearbox
-description: 在 macOS 或 Windows 上安装、更新 Gearbox CLI，或用它管理 Driller 分流规则，包括查询、设置直连或阻断、指定代理组、调整排序、启停和删除。
+description: 在 macOS 或 Windows 上安装 Gearbox、查看版本、同时更新 CLI 和 Skill，或管理 Driller 分流规则，包括查询、设置直连或阻断、指定代理组、调整排序、启停和删除。
+metadata:
+  version: "__VERSION__"
 ---
 
-## 安装 Gearbox CLI
+## 安装 Gearbox
 
-在包含本文件的 Skill 目录中操作。先运行 `gearbox --help`。已有可用版本且用户未要求更新时直接使用。需要安装或更新时，读取并执行当前系统对应的脚本。脚本自动选择 x64 或 ARM64，下载 GitHub 最新 Release 中的 CLI，仅安装到当前用户目录。
+先将发布包中的 `gearbox` 文件夹完整放入当前 Agent 的用户级 Skills 目录。用正式目录的绝对路径注册 Skill，禁止传入临时解压目录或仓库源码目录。已有可用 CLI 时，日常业务直接使用，不检查更新。
 
-| 系统 | 安装命令 | 安装后验证 |
+首次安装、旧版迁移或修复安装记录时，进入正式的 `gearbox` 目录，读取并执行对应脚本。脚本从本文件的 `metadata.version` 获取发布标签，安装同版 CLI，记录 Skill 路径到 `~/.config/gearbox/install.json` 并按需配置用户 PATH。
+
+| 系统 | 安装命令 | 验证命令 |
 |---|---|---|
-| macOS | `/bin/bash ./scripts/install.sh` | `"$HOME/.local/bin/gearbox" --help` |
-| Windows PowerShell 5.1 或更高版本 | `& .\scripts\install.ps1` | `& "$env:LOCALAPPDATA\Programs\Gearbox\gearbox.exe" --help` |
+| macOS | `/bin/bash ./scripts/install.sh --skill-dir "$(pwd -P)"` | `"$HOME/.local/bin/gearbox" --version` |
+| Windows PowerShell 5.1 或更高版本 | `& .\scripts\install.ps1 -SkillDir (Get-Location).Path` | `& "$env:LOCALAPPDATA\Programs\Gearbox\gearbox.exe" --version` |
 
-确认命令退出码为 0，且输出包含 `usage` 的 JSON。脚本会按需更新 macOS 的 zsh 或 bash 启动文件，或 Windows 的用户级 PATH。若当前会话仍找不到命令，或命中了旧版本，后续用上表的完整路径执行。向用户报告安装位置和验证结果。
+确认退出码为 0，JSON 中的 `cli` 和 `skill` 均与本文件的版本相同。若当前会话找不到命令或命中了旧版本，使用上表的完整路径。报告安装位置和两个版本。
 
-安装无需 Driller 令牌。不要用查询或写入规则来验证安装。若下载或脚本执行失败，报告具体原因，保留现有配置。
+## 查看版本与更新
+
+- 用户查询本地版本时运行 `gearbox --version`。`unknown` 表示未能识别已安装的 Skill 版本。
+- 仅在用户明确要求更新时，从 Skill 目录之外运行 `gearbox update`。此命令同时替换 CLI 和整个已登记的 Skill 目录。根据 `changed`、`before` 和 `after` 报告结果。更新成功后重新读取正式目录中的 `SKILL.md`。
+- 若返回 `install_error`，核对正式目录并按上面的安装步骤修复。旧版本缺少更新命令或安装脚本不支持目录参数时，先从 [最新发布包](https://github.com/tianyl1984/gearbox/releases/latest/download/gearbox-skill.zip) 安装新版 Skill。其他失败请报告具体错误，避免盲目重试。
+
+安装、查看版本和更新都无需 Driller 令牌。不要通过查询或写入分流规则验证安装。
 
 ## 业务文档
 

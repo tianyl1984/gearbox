@@ -16,6 +16,7 @@ func configPath(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	return filepath.Join(home, ".config", "gearbox", "config.json")
 }
 
@@ -78,6 +79,7 @@ func TestArguments(t *testing.T) {
 	invoke(t, 0, "--help")
 	invoke(t, 0, "driller", "rule", "--help")
 	for _, args := range [][]string{
+		{"--version", "extra"}, {"update", "--cli"}, {"update", "--skill"},
 		{"other"}, {"driller", "unknown"}, {"driller", "rule"},
 		{"driller", "rule", "--search"}, {"driller", "rule", "--search", "  "},
 		{"driller", "rule", "--search", "a", "b"}, {"driller", "rule", "--unknown"},
@@ -86,6 +88,30 @@ func TestArguments(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("help and invalid arguments should not initialize config")
+	}
+}
+
+func TestLocalVersion(t *testing.T) {
+	cfg := configPath(t)
+	if got := invoke(t, 0, "--version"); got != `{"cli":"dev","skill":"unknown"}` {
+		t.Fatal(got)
+	}
+	if got := invoke(t, 1, "update"); !strings.Contains(got, "install.json") {
+		t.Fatal(got)
+	}
+	dir := filepath.Join(t.TempDir(), "中文 skills", "gearbox")
+	record, _ := json.Marshal(map[string]string{"skill_dir": dir})
+	writeConfig(t, filepath.Join(filepath.Dir(cfg), "install.json"), string(record))
+	writeConfig(t, filepath.Join(dir, "SKILL.md"), "---\r\nname: gearbox\r\nmetadata:\r\n  version: \"v1.2.3\"\r\n---\r\n")
+	if got := invoke(t, 0, "--version"); got != `{"cli":"dev","skill":"v1.2.3"}` {
+		t.Fatal(got)
+	}
+	writeConfig(t, filepath.Join(dir, "SKILL.md"), "---\nname: other\n---\n")
+	if got := invoke(t, 1, "update"); !strings.Contains(got, "name") {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(cfg); !os.IsNotExist(err) {
+		t.Fatal("version and update should not initialize Driller")
 	}
 }
 

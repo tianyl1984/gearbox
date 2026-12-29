@@ -75,7 +75,7 @@ jobs:
             for arch in amd64 arm64; do
               target="$os-$arch"
               archive="dist/gearbox-$target.zip"
-              GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/$target/$binary" .
+              GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=$TAG" -o "dist/$target/$binary" .
               zip -q -X -j "$archive" "dist/$target/$binary"
               unzip -tq "$archive"
               test "$(unzip -Z1 "$archive")" = "$binary"
@@ -84,8 +84,18 @@ jobs:
 
       - name: Package Skill
         run: |
-          test -s skill/SKILL.md
-          git archive --format=zip --prefix=gearbox/ --output=dist/gearbox-skill.zip "refs/tags/$TAG:skill"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          git archive --format=tar --prefix=gearbox/ "refs/tags/$TAG:skill" | tar -xf - -C "$work"
+          test -s "$work/gearbox/scripts/install.sh"
+          test -s "$work/gearbox/scripts/install.ps1"
+          doc="$work/gearbox/SKILL.md"
+          grep -Fxq '  version: "__VERSION__"' "$doc"
+          sed "s/__VERSION__/$TAG/" "$doc" > "$work/SKILL.md"
+          mv "$work/SKILL.md" "$doc"
+          grep -Fxq "  version: \"$TAG\"" "$doc"
+          output="$PWD/dist/gearbox-skill.zip"
+          (cd "$work" && zip -q -X -r "$output" gearbox)
           unzip -tq dist/gearbox-skill.zip
 
       - name: Push tag and publish release

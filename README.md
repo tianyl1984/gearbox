@@ -9,8 +9,19 @@ Gearbox 是一个 Go 命令行工具。命令格式为 `gearbox 业务 [模块] 
 复制下面这句话给你的 Agent。
 
 ```text
-请从 https://github.com/tianyl1984/gearbox/releases/latest/download/gearbox-skill.zip 下载 Gearbox Skill，将解压后的 gearbox 文件夹安装到你的用户级 Skills 目录，读取其中的 SKILL.md 并按当前系统安装 Gearbox CLI，最后用 gearbox --help 验证安装结果。
+请从 https://github.com/tianyl1984/gearbox/releases/latest/download/gearbox-skill.zip 下载 Gearbox Skill，先将 gearbox 文件夹完整安装到你的用户级 Skills 目录，再按正式目录中的 SKILL.md 执行安装脚本，显式传入该目录的绝对路径，最后用 gearbox --version 验证 CLI 和 Skill 版本一致。
 ```
+
+安装脚本根据发布包中 `SKILL.md` 的 `metadata.version` 下载同版 CLI，自动选择 x64 或 ARM64，并配置用户级 PATH。脚本仅在 `~/.config/gearbox/install.json` 记录一个 `skill_dir` 路径。请传入正式安装的 `gearbox` 目录，临时解压目录会被拒绝。
+
+手动安装时，在正式的 `gearbox` 目录中执行对应命令。
+
+| 平台 | 安装命令 | CLI 安装位置 |
+|---|---|---|
+| macOS | `/bin/bash ./scripts/install.sh --skill-dir "$(pwd -P)"` | `~/.local/bin/gearbox` |
+| Windows PowerShell 5.1+ | `& .\scripts\install.ps1 -SkillDir (Get-Location).Path` | `%LOCALAPPDATA%\Programs\Gearbox\gearbox.exe` |
+
+旧版用户首次迁移时，请按上面的提示词重新安装一次，完成路径登记。若移动了 Skill 目录，在新目录重新执行安装命令即可。
 
 ### 从源码安装
 
@@ -21,7 +32,28 @@ GOBIN="$HOME/.local/bin" go install .
 gearbox --help
 ```
 
-也可以直接在项目中运行 `go run . driller rule --search aaa`。
+也可以直接在项目中运行 `go run . driller rule --search aaa`。本地源码构建的 CLI 版本默认为 `dev`，不会安装或登记 Skill。
+
+## 查看版本与更新
+
+```sh
+gearbox --version
+gearbox update
+```
+
+`gearbox --version` 仅读取本地信息，输出如 `{"cli":"v1.2.3","skill":"v1.2.3"}`。未登记、路径失效或 Skill 缺少有效版本时，`skill` 为 `unknown`。
+
+仅在执行 `gearbox update` 时查询 GitHub 最新 Release。请从 Skill 目录之外执行。若任一组件版本不同，命令会使用同一个 Tag 下载两个 ZIP，校验后替换当前执行的 CLI 和整个已登记的 Skill 目录。请将个人文件保存在该目录之外。更新不会读写 Driller 的 `config.json`。
+
+```json
+{
+  "changed": true,
+  "before": {"cli": "v1.2.2", "skill": "v1.2.2"},
+  "after": {"cli": "v1.2.3", "skill": "v1.2.3"}
+}
+```
+
+若两个组件均为最新版，返回 `changed: false` 并跳过下载。下载或校验失败会保留原安装，替换或回读失败时会尝试回滚。也可以直接告诉 Agent「请执行 gearbox update 更新 Gearbox，重新读取 SKILL.md 并报告两个组件的版本变化」。
 
 ## 配置 Driller
 
@@ -131,6 +163,8 @@ printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --
 | 错误码 | 建议处理 |
 |---|---|
 | `invalid_argument` | 检查操作、字段和数据类型 |
+| `install_error` | 检查正式 Skill 目录，重新执行安装脚本以登记路径 |
+| `update_error` | 根据具体原因检查下载、版本校验和文件占用情况，回滚失败时保留错误中给出的备份 |
 | `config_error`、`auth_failed` | 检查本地配置或令牌 |
 | `not_found` | 重新查询目标，确认 ID |
 | `conflict` | 同类型和匹配条件已有不同配置或多条记录，核对后按 ID 操作 |
@@ -156,7 +190,7 @@ go vet ./...
 2. 选择要发布的分支，填写三段式版本号，例如 `1.2.3` 或 `v1.2.3`。两种输入都会生成标签 `v1.2.3`。
 3. 点击 **Run workflow**。工作流会为所选提交创建本地标签，检出该标签并运行测试。构建和打包成功后，工作流会推送标签并创建 [GitHub Release](https://github.com/tianyl1984/gearbox/releases)。
 
-每个 CLI 压缩包的根目录只有一个可执行文件。附件名使用 Go 的 `gearbox-<GOOS>-<GOARCH>.zip` 格式，不含版本号。
+工作流将同一 Tag 写入 CLI 的 `main.version` 和打包副本中 `SKILL.md` 的 `metadata.version`。仓库中保留 `__VERSION__` 占位符。每个 CLI 压缩包的根目录只有一个可执行文件。附件名使用 Go 的 `gearbox-<GOOS>-<GOARCH>.zip` 格式，不含版本号。
 
 | 平台 | 发布附件 | 解压内容 |
 |---|---|---|
