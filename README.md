@@ -1,0 +1,139 @@
+# Gearbox
+
+Gearbox 是一个 Go 命令行工具。命令格式为 `gearbox 业务 [模块] --操作 数据`，每个业务自行决定是否需要模块。
+
+## 安装
+
+使用 Go 1.22 或更高版本，在项目根目录执行以下命令。确保 `~/.local/bin` 已加入 `PATH`。
+
+```sh
+GOBIN="$HOME/.local/bin" go install .
+gearbox --help
+```
+
+也可以直接在项目中运行 `go run . driller rule --search aaa`。
+
+## 配置 Driller
+
+```sh
+gearbox driller rule --help
+gearbox driller rule --search aaa
+```
+
+首次查询会创建 `~/.config/gearbox/config.json`，权限为 `0600`。将两个占位值替换为 Worker 的访问地址和 API 令牌，然后重新执行查询。地址无需包含 `/api/listRule`，令牌无需包含 `Bearer` 前缀。
+
+```json
+{
+  "driller": {
+    "host": "https://xxx",
+    "token": "xxx"
+  }
+}
+```
+
+## 查询分流规则
+
+命令通过 `Authorization: Bearer` 请求头发送令牌，向 `POST /api/listRule` 提交 `{"matching_condition":"aaa"}`。查询方式与 Driller 管理页一致，按匹配条件模糊搜索，包含已启用和已停用的规则。关键词中的 `%` 和 `_` 遵循服务端 SQL `LIKE` 通配符语义。
+
+成功时，标准输出为 JSON 数组，保留服务端字段和顺序。无匹配项时输出 `[]`。以下为示例结果。
+
+```json
+[
+  {
+    "id": 1,
+    "rule_type": "DOMAIN-SUFFIX",
+    "matching_condition": "aaa.example",
+    "strategy": "DIRECT",
+    "param": null,
+    "sort_num": 20,
+    "status": 1
+  }
+]
+```
+
+## 管理分流规则
+
+一次调用只执行一个操作，不弹出确认提示。下列示例均使用 `--dry-run` 预览。执行时去掉 `--dry-run`，将示例 ID 换成搜索结果中核对过的 `id`。
+
+```sh
+gearbox driller rule --add '{"rule_type":"DOMAIN-SUFFIX","matching_condition":"example.com","strategy":"DIRECT"}' --dry-run
+gearbox driller rule --add '{"rule_type":"DOMAIN","matching_condition":"api.example.com","strategy":"DIRECT","sort_num":20}' --dry-run
+gearbox driller rule --update '{"id":42,"strategy":"REJECT"}' --dry-run
+gearbox driller rule --update '{"id":42,"sort_num":0}' --dry-run
+gearbox driller rule --disable 42 --dry-run
+gearbox driller rule --enable 42 --dry-run
+gearbox driller rule --delete 42 --dry-run
+```
+
+| 字段 | 新增 | 修改 |
+|---|---|---|
+| `id` | 由服务端分配 | 必填，正整数 |
+| `rule_type` | 必填 | 可选 |
+| `matching_condition` | 必填，匹配条件 | 可选 |
+| `strategy` | 必填，使用 `DIRECT`、`REJECT` 或实际代理组名 | 可选 |
+| `param` | 默认空字符串 | 传 `""` 清空 |
+| `sort_num` | 可选整数，允许 0 | 可单独修改，省略时由服务端在保存时设置 |
+
+规则类型与管理页一致，支持 `DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`、`DOMAIN`、`IP-CIDR`、`PROCESS-NAME`、`PROCESS-PATH`。CLI 不校验代理组是否存在。
+
+新增默认启用。修改时除 ID 外至少提供一个字段，除排序号外，省略的字段保持不变。状态单独用 `--enable` 或 `--disable` 设置，`1` 表示启用，`0` 表示禁用。删除、启用、禁用只接受一个 ID。
+
+CLI 不设置默认排序号。指定 `sort_num` 时按原值提交，省略时由服务端按策略设置。修改其他字段时若要保留手动排序号，请一并传入原值。保存后的 `after.sort_num` 显示服务端返回的实际值。
+
+CLI 核验的是 Driller 保存的规则。当前 `cf-worker-driller/server/config.js` 中的 `_getRules` 仅在 `param` 为空时拼接附加参数，因此非空参数可以保存，但生成的 Clash YAML 可能缺少该参数。
+
+## Agent 调用约定
+
+- `gearbox driller rule --help` 输出 JSON。调用进程时可以把整个 JSON 对象序列化为一个参数，或给 `--add`、`--update` 传 `-` 并通过标准输入写入 JSON。避免将用户输入拼接成 shell 命令。
+- 先用 `--search` 获取候选项，核对类型、匹配条件和 ID。搜索可能返回多条规则，不应直接选第一条。
+- 所有写操作均可加 `--dry-run`。预览会读取当前配置和远程规则，不调用写接口。预览不会锁定规则，实际执行时会重新读取。
+
+```sh
+printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --dry-run
+```
+
+成功时退出码为 `0`，标准输出是一个 JSON 值。查询返回数组。写操作返回变更前后的规则，例如一次新增成功的结果如下。
+
+```json
+{
+  "action": "add",
+  "dry_run": false,
+  "changed": true,
+  "before": null,
+  "after": {
+    "id": 42,
+    "rule_type": "DOMAIN-SUFFIX",
+    "matching_condition": "example.com",
+    "strategy": "DIRECT",
+    "param": "",
+    "sort_num": 1,
+    "status": 1
+  }
+}
+```
+
+- 新增成功后可直接读取 `after.id`。预览新增时尚未分配 ID。删除时 `after` 为 `null`。
+- `changed` 仅在实际写入且回读核验通过时为 `true`。预览时为 `false`，可比较 `before` 和 `after`。重复提交相同规则或已生效的状态不会再次写入。
+- Driller 的写接口只返回 `{}`，CLI 通过再次查询核验结果。查询与写入之间没有事务保护，应避免并发修改同一规则。
+
+失败时退出码为 `1`，标准错误输出一个 JSON 对象，例如 `{"code":"not_found","error":"未找到 ID 为 42 的规则"}`。Agent 可按 `code` 分支处理。
+
+| 错误码 | 建议处理 |
+|---|---|
+| `invalid_argument` | 检查操作、字段和数据类型 |
+| `config_error`、`auth_failed` | 检查本地配置或令牌 |
+| `not_found` | 重新查询目标，确认 ID |
+| `conflict` | 同类型和匹配条件已有不同配置或多条记录，核对后按 ID 操作 |
+| `write_unconfirmed` | 写入可能已生效，先查询核对，避免直接重试 |
+| `api_error`、`request_failed`、`invalid_response` | 检查服务地址、网络和接口响应 |
+| `internal_error` | 检查 CLI 运行环境和输出通道 |
+
+## 开发
+
+```sh
+go build -o gearbox .
+go test ./...
+go vet ./...
+```
+
+测试使用临时配置和本地 HTTP 服务，无需线上令牌。
