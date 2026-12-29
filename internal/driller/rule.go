@@ -2,11 +2,11 @@ package driller
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
-
-	"gearbox/internal/cli"
+	"slices"
+	"strings"
 )
 
 // saveRule 会覆盖所有可编辑字段，状态由 updateRuleStatus 单独维护。
@@ -24,123 +24,105 @@ type rule struct {
 	Status int `json:"status"`
 }
 
-type change struct {
-	Action  string `json:"action"`
-	DryRun  bool   `json:"dry_run"`
-	Changed bool   `json:"changed"`
-	Before  *rule  `json:"before"`
-	After   *rule  `json:"after"`
+func (in *ruleValues) set(key string, value any) error {
+	switch key {
+	case "sort_num":
+		n, err := sortNumber(key, value)
+		if err != nil {
+			return err
+		}
+		in.SortNum = n
+	case "rule_type", "matching_condition", "strategy", "param":
+		s, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("%s 必须是字符串", key)
+		}
+		s = strings.TrimSpace(s)
+		if key != "param" && s == "" {
+			return fmt.Errorf("%s 不能为空", key)
+		}
+		switch key {
+		case "rule_type":
+			in.Type = strings.ToUpper(s)
+			if !slices.Contains(ruleTypes, in.Type) {
+				return fmt.Errorf("rule_type 必须是 %s 之一", strings.Join(ruleTypes, "、"))
+			}
+		case "matching_condition":
+			in.Condition = s
+		case "strategy":
+			in.Strategy = s
+		case "param":
+			in.Param = &s
+		}
+	default:
+		return fmt.Errorf("规则不支持字段 %q", key)
+	}
+	return nil
 }
 
-func (c *client) changeRule(cmd command) (*change, error) {
+func (in *ruleValues) prepareAdd() error {
+	if in.Type == "" || in.Condition == "" || in.Strategy == "" {
+		return errors.New("--add 需要 rule_type、matching_condition 和 strategy")
+	}
+	if in.Param == nil {
+		in.Param = new(string)
+	}
+	return nil
+}
+
+func (c *client) changeRule(cmd command) (*change[rule], error) {
 	// listRule 仅支持条件模糊匹配和策略查询。按 ID 操作时必须从完整列表精确定位。
 	filter := ""
 	if cmd.action == "add" {
-		filter = cmd.input.Condition
+		filter = cmd.rule.Condition
 	}
 	rows, err := listRules[rule](c, filter)
 	if err != nil {
 		return nil, err
 	}
-	ch, err := planChange(cmd, rows)
+	ch, err := planChange(cmd, rows, "规则", cmd.editRule)
 	if err != nil {
 		return nil, err
 	}
-	if ch.DryRun || reflect.DeepEqual(ch.Before, ch.After) {
-		return ch, nil
-	}
-	method, payload := ch.request()
-	data, err := c.post(method, payload)
-	if err != nil {
-		var failure *cli.Error
-		if errors.As(err, &failure) && failure.Code == "auth_failed" {
-			return nil, err
+	err = ch.commit(c, "Rule", func(r rule) any { return r.ruleValues }, func() ([]rule, error) {
+		if ch.After != nil {
+			filter = ch.After.Condition
 		}
-		return nil, unconfirmed(err)
-	}
-	// 写接口只返回 {}，既没有新增的 ID，也没有受影响的行数。
-	var ack map[string]json.RawMessage
-	if json.Unmarshal(data, &ack) != nil || ack == nil || len(ack) != 0 {
-		return nil, unconfirmed(errors.New("写入响应格式错误"))
-	}
-	if ch.After != nil {
-		filter = ch.After.Condition
-	}
-	rows, err = listRules[rule](c, filter)
-	if err != nil {
-		return nil, unconfirmed(err)
-	}
-	if !ch.verify(rows) {
-		return nil, unconfirmed(errors.New("回读结果与预期不一致"))
-	}
-	ch.Changed = true
-	return ch, nil
+		return listRules[rule](c, filter)
+	})
+	return ch, err
 }
 
-func planChange(cmd command, rows []rule) (*change, error) {
-	ch := &change{Action: cmd.action, DryRun: cmd.dryRun}
-	in := cmd.input
-	if cmd.action == "add" {
-		ch.After = &rule{ruleValues: in, Status: 1}
-	} else {
-		ch.Before = findID(rows, in.ID)
-		if ch.Before == nil {
-			return nil, cli.Errorf("not_found", "未找到 ID 为 %d 的规则", in.ID)
-		}
-		next := *ch.Before
-		switch cmd.action {
-		case "delete":
-			return ch, nil
-		case "disable":
-			next.Status = 0
-		case "enable":
-			next.Status = 1
-		case "update":
-			next.Type = cmp.Or(in.Type, next.Type)
-			next.Condition = cmp.Or(in.Condition, next.Condition)
-			next.Strategy = cmp.Or(in.Strategy, next.Strategy)
-			next.Param = cmp.Or(in.Param, next.Param)
-			// 省略排序号时交给服务端计算，不把原排序号写回去。
-			next.SortNum = in.SortNum
-			if matchesRule(*ch.Before, next) {
-				ch.After = ch.Before
-				return ch, nil
-			}
-		}
-		ch.After = &next
-		if sameKey(*ch.Before, next) {
-			return ch, nil
+func (cmd command) editRule(current rule) rule {
+	next, in := current, cmd.rule
+	switch cmd.action {
+	case "add":
+		return rule{ruleValues: in, Status: 1}
+	case "disable":
+		next.Status = 0
+	case "enable":
+		next.Status = 1
+	case "update":
+		next.Type = cmp.Or(in.Type, next.Type)
+		next.Condition = cmp.Or(in.Condition, next.Condition)
+		next.Strategy = cmp.Or(in.Strategy, next.Strategy)
+		next.Param = cmp.Or(in.Param, next.Param)
+		// 省略排序号时交给服务端计算，不把原排序号写回去。
+		next.SortNum = in.SortNum
+		if current.matches(next) {
+			return current
 		}
 	}
-
-	// 新增或修改匹配条件时检查同类型的精确匹配，避免重试产生重复规则。
-	for i := range rows {
-		if !sameKey(rows[i], *ch.After) {
-			continue
-		}
-		if cmd.action == "add" && ch.Before == nil && matchesRule(rows[i], *ch.After) {
-			ch.Before, ch.After = &rows[i], &rows[i]
-			continue
-		}
-		return nil, cli.Errorf("conflict", "规则类型和匹配条件与 ID %d 重复，请先搜索并核对", rows[i].ID)
-	}
-	return ch, nil
+	return next
 }
 
-func findID(rows []rule, id int64) *rule {
-	for i := range rows {
-		if rows[i].ID == id {
-			return &rows[i]
-		}
-	}
-	return nil
+func (r rule) recordID() int64 { return r.ID }
+
+func (r rule) sameKey(other rule) bool {
+	return r.Type == other.Type && r.Condition == other.Condition
 }
 
-func sameKey(a, b rule) bool {
-	return a.Type == b.Type && a.Condition == b.Condition
-}
-
-func matchesRule(stored, proposed rule) bool {
+func (stored rule) matches(proposed rule) bool {
 	if proposed.ID == 0 {
 		proposed.ID = stored.ID
 	}
@@ -148,45 +130,4 @@ func matchesRule(stored, proposed rule) bool {
 		stored.SortNum = nil
 	}
 	return stored.ID > 0 && stored.Status == proposed.Status && reflect.DeepEqual(stored.ruleValues, proposed.ruleValues)
-}
-
-func (ch *change) request() (string, any) {
-	switch ch.Action {
-	case "delete":
-		return "deleteRule", map[string]int64{"id": ch.Before.ID}
-	case "enable", "disable":
-		return "updateRuleStatus", map[string]any{"id": ch.After.ID, "status": ch.After.Status}
-	default:
-		return "saveRule", ch.After.ruleValues
-	}
-}
-
-func (ch *change) verify(rows []rule) bool {
-	switch ch.Action {
-	case "delete":
-		return findID(rows, ch.Before.ID) == nil
-	case "add":
-		var created *rule
-		for i := range rows {
-			if sameKey(rows[i], *ch.After) {
-				if created != nil || !matchesRule(rows[i], *ch.After) {
-					return false
-				}
-				created = &rows[i]
-			}
-		}
-		ch.After = created
-		return created != nil
-	default:
-		stored := findID(rows, ch.After.ID)
-		if stored == nil || !matchesRule(*stored, *ch.After) {
-			return false
-		}
-		ch.After = stored
-		return true
-	}
-}
-
-func unconfirmed(err error) error {
-	return cli.Errorf("write_unconfirmed", "无法确认写入结果，请先搜索核对再决定是否重试: %v", err)
 }

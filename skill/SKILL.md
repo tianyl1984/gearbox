@@ -1,6 +1,6 @@
 ---
 name: gearbox
-description: 在 macOS 或 Windows 上安装 Gearbox、查看版本、同时更新 CLI 和 Skill，或管理 Driller 分流规则，包括查询、设置直连或阻断、指定代理组、调整排序、启停和删除。
+description: 在 macOS 或 Windows 上安装 Gearbox、查看版本、同时更新 CLI 和 Skill，或管理 Driller 代理分组和分流规则，包括查询、配置节点过滤、设置直连或阻断、指定代理组、调整排序、启停和删除。
 metadata:
   version: "__VERSION__"
 ---
@@ -28,4 +28,4 @@ metadata:
 
 ## 业务文档
 
-- [Driller 代理服务与分流规则](references/driller.md)
+- [Driller 代理分组与分流规则](references/driller.md)

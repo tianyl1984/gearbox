@@ -58,6 +58,7 @@ gearbox update
 ## 配置 Driller
 
 ```sh
+gearbox driller group --help
 gearbox driller rule --help
 gearbox driller rule --search aaa
 ```
@@ -72,6 +73,34 @@ gearbox driller rule --search aaa
   }
 }
 ```
+
+## 管理代理分组
+
+列表包含已禁用的分组，按服务端返回的分组排序号和 ID 排列。`--search` 在本地按名称做不区分大小写的子串匹配，未命中时返回 `[]`。以下写操作均为独立预览，执行前核对目标 ID，去掉 `--dry-run` 即可提交。
+
+```sh
+gearbox driller group --list
+gearbox driller group --search 香港
+gearbox driller group --add '{"name":"香港","type":"select","filter_rule":"香港|HK"}' --dry-run
+gearbox driller group --update '{"id":7,"sort_num":3,"default_rule_sort_num":50}' --dry-run
+gearbox driller group --update '{"id":7,"type":"url-test","config":{"url":"https://example.com/","interval":300}}' --dry-run
+gearbox driller group --disable 7 --dry-run
+gearbox driller group --enable 7 --dry-run
+gearbox driller group --delete 7 --dry-run
+```
+
+新增需要 `name` 和 `type`，默认启用。修改需要正整数 `id` 和至少一个变更字段，未指定的字段保留原值。重复新增相同分组会返回 `changed: false`，同名且配置不一致时返回 `conflict`。
+
+| 字段 | 含义 |
+|---|---|
+| `name` | 分组名称。分流规则通过 `strategy` 引用这个名称 |
+| `type` | `select`、`url-test`、`fallback` 或 `load-balance` |
+| `config` | 可选 JSON 对象，也可以是包含对象的 JSON 字符串。写入时整体替换，查询时为服务端存储的文本，传 `""` 清空 |
+| `filter_rule` | 可选，匹配节点名称的 JavaScript 正则表达式。传 `""` 清空。当前服务端未匹配到任何节点时会返回全部节点 |
+| `sort_num` | 分组自身的排序号，可选整数，允许 `0`，传 `null` 清空 |
+| `default_rule_sort_num` | 规则采用该组策略且未指定排序号时使用的值。可选整数，允许 `0`，传 `null` 恢复服务端默认值 |
+
+**改名、禁用或删除分组不会自动修改引用它的规则。** 调整分组的规则默认排序号只影响之后保存且未指定排序号的规则，不会重排已有规则。
 
 ## 查询分流规则
 
@@ -126,15 +155,15 @@ CLI 核验的是 Driller 保存的规则。当前 `cf-worker-driller/server/conf
 
 ## Agent 调用约定
 
-- `gearbox driller rule --help` 输出 JSON。调用进程时可以把整个 JSON 对象序列化为一个参数，或给 `--add`、`--update` 传 `-` 并通过标准输入写入 JSON。避免将用户输入拼接成 shell 命令。
-- 先用 `--search` 获取候选项，核对类型、匹配条件和 ID。搜索可能返回多条规则，不应直接选第一条。
-- 所有写操作均可加 `--dry-run`。预览会读取当前配置和远程规则，不调用写接口。预览不会锁定规则，实际执行时会重新读取。
+- `gearbox driller group --help` 和 `gearbox driller rule --help` 输出 JSON。调用进程时可以把整个 JSON 对象序列化为一个参数，或给 `--add`、`--update` 传 `-` 并通过标准输入写入 JSON。避免将用户输入拼接成 shell 命令。
+- 先用 `--search` 获取候选项，核对分组名称或规则匹配条件和 ID。搜索可能返回多条结果，不应直接选第一条。
+- 所有写操作均可加 `--dry-run`。预览会读取当前配置和远程记录，不调用写接口。预览不会锁定记录，实际执行时会重新读取。
 
 ```sh
 printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --dry-run
 ```
 
-成功时退出码为 `0`，标准输出是一个 JSON 值。查询返回数组。写操作返回变更前后的规则，例如一次新增成功的结果如下。
+成功时退出码为 `0`，标准输出是一个 JSON 值。查询返回数组。写操作返回变更前后的记录。下例展示新增规则的返回值。
 
 ```json
 {
@@ -156,7 +185,7 @@ printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --
 
 - 新增成功后可直接读取 `after.id`。预览新增时尚未分配 ID。删除时 `after` 为 `null`。
 - `changed` 仅在实际写入且回读核验通过时为 `true`。预览时为 `false`，可比较 `before` 和 `after`。重复提交相同规则或已生效的状态不会再次写入。
-- Driller 的写接口只返回 `{}`，CLI 通过再次查询核验结果。查询与写入之间没有事务保护，应避免并发修改同一规则。
+- Driller 的写接口只返回 `{}`，CLI 通过再次查询核验结果。查询与写入之间没有事务保护，应避免并发修改同一分组或规则。
 
 失败时退出码为 `1`，标准错误输出一个 JSON 对象，例如 `{"code":"not_found","error":"未找到 ID 为 42 的规则"}`。Agent 可按 `code` 分支处理。
 
@@ -167,7 +196,7 @@ printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --
 | `update_error` | 根据具体原因检查下载、版本校验和文件占用情况，回滚失败时保留错误中给出的备份 |
 | `config_error`、`auth_failed` | 检查本地配置或令牌 |
 | `not_found` | 重新查询目标，确认 ID |
-| `conflict` | 同类型和匹配条件已有不同配置或多条记录，核对后按 ID 操作 |
+| `conflict` | 存在同名分组，或同类型和匹配条件的规则，核对后按 ID 操作 |
 | `write_unconfirmed` | 写入可能已生效，先查询核对，避免直接重试 |
 | `api_error`、`request_failed`、`invalid_response` | 检查服务地址、网络和接口响应 |
 | `internal_error` | 检查 CLI 运行环境和输出通道 |

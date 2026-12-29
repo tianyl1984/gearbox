@@ -7,20 +7,24 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"slices"
 	"strconv"
 	"strings"
 
 	"gearbox/internal/cli"
 )
 
-const Usage = "gearbox driller rule (--search <关键词> | --add <JSON> | --update <JSON> | --delete <ID> | --enable <ID> | --disable <ID>) [--dry-run]"
+const (
+	actions    = "--search <关键词> | --add <JSON> | --update <JSON> | --delete <ID> | --enable <ID> | --disable <ID>"
+	ruleUsage  = "gearbox driller rule (" + actions + ") [--dry-run]"
+	groupUsage = "gearbox driller group (--list | " + actions + ") [--dry-run]"
+	Usage      = ruleUsage + " | " + groupUsage
+)
 
 var ruleTypes = []string{"DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN", "IP-CIDR", "PROCESS-NAME", "PROCESS-PATH"}
 
 func ruleHelp() any {
 	return map[string]any{
-		"usage": Usage,
+		"usage": ruleUsage,
 		"operations": map[string]string{
 			"--search":  "按匹配条件模糊查询，返回规则数组",
 			"--add":     "传入 rule_type、matching_condition、strategy，可选 param、sort_num。默认启用",
@@ -46,21 +50,31 @@ func ruleHelp() any {
 
 func Run(args []string, stdin io.Reader) (any, error) {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		return ruleHelp(), nil
+		return map[string]any{"usage": Usage, "modules": map[string]string{
+			"rule":  "管理分流规则，运行 gearbox driller rule --help",
+			"group": "管理代理分组，运行 gearbox driller group --help",
+		}}, nil
 	}
-	if args[0] != "rule" {
-		return nil, cli.Errorf("invalid_argument", "未知 driller 模块 %q，请运行 gearbox driller --help", args[0])
+	module := args[0]
+	if module != "rule" && module != "group" {
+		return nil, cli.Errorf("invalid_argument", "未知 driller 模块 %q，请运行 gearbox driller --help", module)
 	}
-	cmd, err := parseCommand(args[1:], stdin)
+	cmd, err := parseCommand(module, args[1:], stdin)
 	if errors.Is(err, flag.ErrHelp) {
+		if module == "group" {
+			return groupHelp(), nil
+		}
 		return ruleHelp(), nil
 	}
 	if err != nil {
-		return nil, cli.Errorf("invalid_argument", "%v，请运行 gearbox driller rule --help", err)
+		return nil, cli.Errorf("invalid_argument", "%v，请运行 gearbox driller %s --help", err, module)
 	}
 	c, err := newClient()
 	if err != nil {
 		return nil, err
+	}
+	if module == "group" {
+		return c.runGroup(cmd)
 	}
 	if cmd.action == "search" {
 		return listRules[json.RawMessage](c, cmd.keyword)
@@ -72,15 +86,26 @@ type command struct {
 	action  string
 	keyword string
 	dryRun  bool
-	input   ruleValues
+	id      int64
+	rule    ruleValues
+	group   groupInput
 }
 
-func parseCommand(args []string, stdin io.Reader) (command, error) {
+func parseCommand(module string, args []string, stdin io.Reader) (command, error) {
 	var cmd command
 	var value string
-	flags := flag.NewFlagSet("gearbox driller rule", flag.ContinueOnError)
+	flags := flag.NewFlagSet("gearbox driller "+module, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.BoolVar(&cmd.dryRun, "dry-run", false, "预览变更")
+	if module == "group" {
+		flags.BoolFunc("list", "列出所有分组", func(s string) error {
+			if cmd.action != "" || s != "true" {
+				return errors.New("--list 只能单独使用")
+			}
+			cmd.action = "list"
+			return nil
+		})
+	}
 	for _, name := range []string{"search", "add", "update", "delete", "enable", "disable"} {
 		flags.Func(name, "", func(s string) error {
 			if cmd.action != "" {
@@ -93,12 +118,12 @@ func parseCommand(args []string, stdin io.Reader) (command, error) {
 	if err := flags.Parse(args); err != nil {
 		return cmd, err
 	}
-	if value == "" || flags.NArg() != 0 {
+	if (cmd.action != "list" && value == "") || flags.NArg() != 0 {
 		return cmd, errors.New("请提供一个操作和一个非空参数")
 	}
 	var err error
 	switch cmd.action {
-	case "search":
+	case "search", "list":
 		if cmd.dryRun {
 			return cmd, errors.New("--dry-run 只用于写操作")
 		}
@@ -111,9 +136,9 @@ func parseCommand(args []string, stdin io.Reader) (command, error) {
 				return cmd, fmt.Errorf("读取标准输入失败: %w", err)
 			}
 		}
-		err = cmd.parseInput(data)
+		err = cmd.parseInput(module, data)
 	default:
-		cmd.input.ID, err = positiveID(value)
+		cmd.id, err = positiveID(value)
 	}
 	return cmd, err
 }
@@ -129,7 +154,21 @@ func positiveID(value string) (int64, error) {
 	return id, nil
 }
 
-func (cmd *command) parseInput(data []byte) error {
+func sortNumber(key string, value any) (*int64, error) {
+	num, _ := value.(json.Number)
+	n, err := num.Int64()
+	if err != nil || n < -maxSafeInt || n > maxSafeInt {
+		return nil, fmt.Errorf("%s 必须是安全整数", key)
+	}
+	return &n, nil
+}
+
+type inputFields interface {
+	set(key string, value any) error
+	prepareAdd() error
+}
+
+func (cmd *command) parseInput(module string, data []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	start, err := dec.Token()
@@ -137,8 +176,11 @@ func (cmd *command) parseInput(data []byte) error {
 		return fmt.Errorf("--%s 需要单个 JSON 对象", cmd.action)
 	}
 
-	// 逐个读取简单字段，避免重复 id 等键被静默覆盖。
-	in := &cmd.input
+	// 逐个读取顶层字段，避免重复 id 等键被静默覆盖。
+	var in inputFields = &cmd.rule
+	if module == "group" {
+		in = &cmd.group
+	}
 	seen := make(map[string]bool)
 	for dec.More() {
 		name, _ := dec.Token()
@@ -147,61 +189,30 @@ func (cmd *command) parseInput(data []byte) error {
 			return fmt.Errorf("字段 %q 重复", key)
 		}
 		seen[key] = true
-		value, _ := dec.Token()
-		switch key {
-		case "id":
+		var value any
+		if err := dec.Decode(&value); err != nil {
+			return err
+		}
+		if key == "id" {
 			if cmd.action != "update" {
 				return errors.New("--add 不能指定 id")
 			}
 			n, _ := value.(json.Number)
-			in.ID, err = positiveID(n.String())
+			cmd.id, err = positiveID(n.String())
 			if err != nil {
 				return err
 			}
-		case "sort_num":
-			num, _ := value.(json.Number)
-			n, err := num.Int64()
-			if err != nil || n < -maxSafeInt || n > maxSafeInt {
-				return errors.New("sort_num 必须是安全整数")
-			}
-			in.SortNum = &n
-		case "rule_type", "matching_condition", "strategy", "param":
-			s, ok := value.(string)
-			if !ok {
-				return fmt.Errorf("%s 必须是字符串", key)
-			}
-			s = strings.TrimSpace(s)
-			if key != "param" && s == "" {
-				return fmt.Errorf("%s 不能为空", key)
-			}
-			switch key {
-			case "rule_type":
-				in.Type = strings.ToUpper(s)
-				if !slices.Contains(ruleTypes, in.Type) {
-					return fmt.Errorf("rule_type 必须是 %s 之一", strings.Join(ruleTypes, "、"))
-				}
-			case "matching_condition":
-				in.Condition = s
-			case "strategy":
-				in.Strategy = s
-			case "param":
-				in.Param = &s
-			}
-		default:
-			return fmt.Errorf("--%s 不支持字段 %q", cmd.action, key)
+			continue
+		}
+		if err := in.set(key, value); err != nil {
+			return err
 		}
 	}
 	if cmd.action == "update" {
-		if in.ID == 0 || len(seen) == 1 {
+		if cmd.id == 0 || len(seen) == 1 {
 			return errors.New("--update 需要 id 和至少一个变更字段")
 		}
 		return nil
 	}
-	if in.Type == "" || in.Condition == "" || in.Strategy == "" {
-		return errors.New("--add 需要 rule_type、matching_condition 和 strategy")
-	}
-	if in.Param == nil {
-		in.Param = new(string)
-	}
-	return nil
+	return in.prepareAdd()
 }
