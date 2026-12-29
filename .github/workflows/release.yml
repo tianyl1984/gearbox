@@ -1,0 +1,97 @@
+name: Release
+run-name: Release ${{ inputs.version }} from ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号，例如 1.2.3 或 v1.2.3'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gearbox-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::版本号应为 1.2.3 或 v1.2.3 格式"
+            exit 1
+          fi
+          echo "TAG=v${VERSION#v}" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Prepare and check out release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            if [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$GITHUB_SHA" ]]; then
+              echo "::error::$TAG 已指向其他提交，请使用新版本号"
+              exit 1
+            fi
+            if gh release view "$TAG" >/dev/null; then
+              echo "::error::$TAG 已有 Release，请使用新版本号"
+              exit 1
+            fi
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+          fi
+          git checkout --detach "refs/tags/$TAG"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Test
+        run: |
+          go vet ./...
+          go test -race ./...
+
+      - name: Build and package CLI
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          for os in windows darwin; do
+            binary=gearbox
+            if [[ "$os" == windows ]]; then
+              binary=gearbox.exe
+            fi
+            for arch in amd64 arm64; do
+              target="$os-$arch"
+              archive="dist/gearbox-$target.zip"
+              GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/$target/$binary" .
+              zip -q -X -j "$archive" "dist/$target/$binary"
+              unzip -tq "$archive"
+              test "$(unzip -Z1 "$archive")" = "$binary"
+            done
+          done
+
+      - name: Package Skill
+        run: |
+          test -s skill/SKILL.md
+          git archive --format=zip --prefix=gearbox/ --output=dist/gearbox-skill.zip "refs/tags/$TAG:skill"
+          unzip -tq dist/gearbox-skill.zip
+
+      - name: Push tag and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" --verify-tag --title "Gearbox $TAG" --generate-notes \
+            dist/gearbox-{windows,darwin}-{amd64,arm64}.zip dist/gearbox-skill.zip

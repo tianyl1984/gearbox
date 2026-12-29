@@ -137,3 +137,33 @@ go vet ./...
 ```
 
 测试使用临时配置和本地 HTTP 服务，无需线上令牌。
+
+## 发布版本
+
+将 [发布工作流](.github/workflows/release.yml) 推送到默认分支 `main` 后，在 GitHub 上手动发布。
+
+1. 打开 [Actions → Release](https://github.com/tianyl1984/gearbox/actions/workflows/release.yml)，点击 **Run workflow**。
+2. 选择要发布的分支，填写三段式版本号，例如 `1.2.3` 或 `v1.2.3`。两种输入都会生成标签 `v1.2.3`。
+3. 点击 **Run workflow**。工作流会为所选提交创建本地标签，检出该标签并运行测试。构建和打包成功后，工作流会推送标签并创建 [GitHub Release](https://github.com/tianyl1984/gearbox/releases)。
+
+每个 CLI 压缩包的根目录只有一个可执行文件。附件名使用 Go 的 `gearbox-<GOOS>-<GOARCH>.zip` 格式，不含版本号。
+
+| 平台 | 发布附件 | 解压内容 |
+|---|---|---|
+| Windows x64 | `gearbox-windows-amd64.zip` | `gearbox.exe` |
+| Windows ARM64 | `gearbox-windows-arm64.zip` | `gearbox.exe` |
+| macOS Intel | `gearbox-darwin-amd64.zip` | `gearbox` |
+| macOS Apple 芯片 | `gearbox-darwin-arm64.zip` | `gearbox` |
+| Skill（通用） | `gearbox-skill.zip` | `gearbox/SKILL.md` 和 `gearbox/references/` |
+
+脚本可以按附件名[下载最新版](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)。在 Apple 芯片 Mac 上可用以下命令下载 CLI。
+
+```sh
+curl -fL -O https://github.com/tianyl1984/gearbox/releases/latest/download/gearbox-darwin-arm64.zip
+```
+
+要固定版本，将路径中的 `releases/latest/download/` 换成 `releases/download/v1.2.3/`。
+
+工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`，需要仓库允许 `contents: write` 和创建版本标签。无需配置个人令牌或 Driller 凭据。普通推送不会触发发布。
+
+已有 Release 或同名标签指向其他提交时，工作流会停止。如果标签已推送但尚未创建 Release，可在原提交上重跑该版本。
