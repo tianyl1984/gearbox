@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -28,6 +29,31 @@ func writeConfig(t *testing.T, path, contents string) {
 	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Check the entire request sequence, including any unexpected retries or writes.
+func expectServiceRequests(t *testing.T, service string, count int, handle func(int, http.ResponseWriter, *http.Request)) {
+	t.Helper()
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i := int(calls.Add(1)) - 1
+		if i >= count {
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(500)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Error("expected Bearer token")
+		}
+		handle(i, w, r)
+	}))
+	t.Cleanup(func() {
+		server.Close()
+		if n := int(calls.Load()); n != count {
+			t.Errorf("got %d requests, want %d", n, count)
+		}
+	})
+	writeConfig(t, configPath(t), fmt.Sprintf(`{"%s":{"host":"%s","token":"test-token"}}`, service, server.URL))
 }
 
 func invoke(t *testing.T, wantExit int, args ...string) string {
@@ -61,9 +87,14 @@ func TestFirstRun(t *testing.T) {
 		t.Fatalf("expected private config file, got %v, %v", info, err)
 	}
 	data, err := os.ReadFile(path)
-	var compact bytes.Buffer
-	if err != nil || json.Compact(&compact, data) != nil || compact.String() != `{"driller":{"host":"https://xxx","token":"xxx"}}` {
+	var template map[string]struct{ Host, Token string }
+	if err != nil || json.Unmarshal(data, &template) != nil {
 		t.Fatalf("unexpected template %q, %v", data, err)
+	}
+	for _, name := range []string{"driller", "aliyunpan"} {
+		if template[name].Host != "https://xxx" || template[name].Token != "xxx" {
+			t.Fatalf("missing %s placeholders in template %q", name, data)
+		}
 	}
 	invoke(t, 1, args...)
 
@@ -89,6 +120,34 @@ func TestArguments(t *testing.T) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("help and invalid arguments should not initialize config")
 	}
+}
+
+func TestServiceConfigIsolation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/pan/api/files":
+			if r.Header.Get("Authorization") != "Bearer pan-token" {
+				t.Error("wrong token for aliyunpan")
+			}
+			fmt.Fprint(w, `{"code":0,"data":{"target":{"isFolder":true},"files":[],"nextMarker":""}}`)
+		case "/worker/api/listRule":
+			if r.Header.Get("Authorization") != "Bearer worker-token" {
+				t.Error("wrong token for driller")
+			}
+			fmt.Fprint(w, "[]")
+		default:
+			t.Errorf("unexpected service path %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	path := configPath(t)
+	writeConfig(t, path, fmt.Sprintf(`{
+		"driller":{"host":"%s/worker","token":"worker-token"},
+		"aliyunpan":{"host":"%s/pan/","token":"pan-token"}
+	}`, server.URL, server.URL))
+	invoke(t, 0, "aliyunpan", "file", "--list")
+	invoke(t, 0, "driller", "rule", "--search", "aaa")
 }
 
 func TestLocalVersion(t *testing.T) {

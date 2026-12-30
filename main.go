@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 
+	"gearbox/internal/aliyunpan"
 	"gearbox/internal/cli"
 	"gearbox/internal/driller"
 	"gearbox/internal/update"
@@ -42,7 +43,7 @@ func writeJSON(w io.Writer, value any) error {
 
 func run(args []string, stdin io.Reader) (any, error) {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		return map[string]string{"usage": "gearbox --version | gearbox update | " + driller.Usage}, nil
+		return map[string]string{"usage": "gearbox --version | gearbox update | " + driller.Usage + " | " + aliyunpan.Usage}, nil
 	}
 
 	// 每个业务自行解析剩余参数，模块层级由业务决定。
@@ -57,6 +58,8 @@ func run(args []string, stdin io.Reader) (any, error) {
 		return update.Run(version)
 	case "driller":
 		return driller.Run(args[1:], stdin)
+	case "aliyunpan":
+		return aliyunpan.Run(args[1:])
 	default:
 		return nil, cli.Errorf("invalid_argument", "未知业务 %q，请运行 gearbox --help", args[0])
 	}

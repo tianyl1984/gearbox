@@ -5,44 +5,27 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
-	"sync/atomic"
 	"testing"
 )
 
 type apiStep struct{ method, body, response string }
 
-// Match the entire sequence, including reads, to catch accidental writes on preview or retry.
 func expectRequests(t *testing.T, steps ...apiStep) {
 	t.Helper()
-	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		i := int(calls.Add(1)) - 1
-		if i >= len(steps) {
-			t.Errorf("unexpected request %s", r.URL.Path)
-			w.WriteHeader(500)
-			return
-		}
+	expectServiceRequests(t, "driller", len(steps), func(i int, w http.ResponseWriter, r *http.Request) {
 		step := steps[i]
-		if r.Method != "POST" || r.RequestURI != "/api/"+step.method || r.Header.Get("Authorization") != "Bearer test-token" {
-			t.Errorf("unexpected request to %s, expected POST /api/%s with Bearer token", r.RequestURI, step.method)
+		if r.Method != "POST" || r.RequestURI != "/api/"+step.method {
+			t.Errorf("unexpected request to %s, expected POST /api/%s", r.RequestURI, step.method)
 		}
 		var got, want any
 		if json.NewDecoder(r.Body).Decode(&got) != nil || json.Unmarshal([]byte(step.body), &want) != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s body = %v, want %s", step.method, got, step.body)
 		}
 		fmt.Fprint(w, step.response)
-	}))
-	t.Cleanup(func() {
-		server.Close()
-		if n := int(calls.Load()); n != len(steps) {
-			t.Errorf("got %d requests, want %d", n, len(steps))
-		}
 	})
-	writeConfig(t, configPath(t), fmt.Sprintf(`{"driller":{"host":"%s","token":"test-token"}}`, server.URL))
 }
 
 const (

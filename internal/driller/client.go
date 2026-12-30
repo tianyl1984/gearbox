@@ -6,39 +6,21 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
-	"strings"
-	"time"
 
+	"gearbox/internal/api"
 	"gearbox/internal/cli"
-	"gearbox/internal/config"
 )
 
 type client struct {
-	base  *url.URL
-	token string
-	http  *http.Client
+	*api.Client
 }
 
 func newClient() (*client, error) {
-	cfg, err := config.Load()
+	c, err := api.New("driller")
 	if err != nil {
-		return nil, cli.Errorf("config_error", "%v", err)
+		return nil, err
 	}
-	host := strings.TrimSpace(cfg.Driller.Host)
-	token := strings.TrimSpace(cfg.Driller.Token)
-	if host == "" || host == "https://xxx" || token == "" || token == "xxx" {
-		return nil, cli.Errorf("config_error", "请在 ~/.config/gearbox/config.json 中填写 driller.host 和 driller.token")
-	}
-	base, err := url.Parse(host)
-	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Hostname() == "" ||
-		base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return nil, cli.Errorf("config_error", "driller.host 应为不带账号、查询参数或片段的 HTTP(S) 地址")
-	}
-	return &client{base, token, &http.Client{
-		Timeout:       15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	return &client{c}, nil
 }
 
 func (c *client) post(method string, payload any) ([]byte, error) {
@@ -46,13 +28,7 @@ func (c *client) post(method string, payload any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, c.base.JoinPath("api", method).String(), bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	resp, err := c.http.Do(req)
+	resp, err := c.Do(http.MethodPost, method, nil, bytes.NewReader(body))
 	if err != nil {
 		return nil, cli.Errorf("request_failed", "请求 Driller 失败: %v", err)
 	}

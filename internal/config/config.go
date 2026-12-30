@@ -8,17 +8,14 @@ import (
 	"path/filepath"
 )
 
-type Config struct {
-	Driller Driller `json:"driller"`
-}
-
-type Driller struct {
+type Service struct {
 	Host  string `json:"host"`
 	Token string `json:"token"`
 }
 
-func Load() (Config, error) {
-	var cfg Config
+// Load 只解析本次使用的业务，已有配置无需补齐其他业务。
+func Load(name string) (Service, error) {
+	var cfg Service
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return cfg, fmt.Errorf("获取用户目录失败: %w", err)
@@ -29,13 +26,19 @@ func Load() (Config, error) {
 		if err := createTemplate(path); err != nil {
 			return cfg, fmt.Errorf("创建配置文件失败: %w", err)
 		}
-		return cfg, fmt.Errorf("已创建 %s，请填写 driller.host 和 driller.token 后重试", path)
+		return cfg, fmt.Errorf("已创建 %s，请填写 %s.host 和 %s.token 后重试", path, name, name)
 	}
 	if err != nil {
 		return cfg, fmt.Errorf("读取配置文件失败: %w", err)
 	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	var sections map[string]json.RawMessage
+	if err := json.Unmarshal(data, &sections); err != nil {
 		return cfg, fmt.Errorf("配置文件 %s 格式错误: %w", path, err)
+	}
+	if section, ok := sections[name]; ok {
+		if err := json.Unmarshal(section, &cfg); err != nil {
+			return cfg, fmt.Errorf("配置文件 %s 中的 %s 格式错误: %w", path, name, err)
+		}
 	}
 	return cfg, nil
 }
@@ -50,6 +53,7 @@ func createTemplate(path string) error {
 	}
 	enc := json.NewEncoder(file)
 	enc.SetIndent("", "  ")
-	err = enc.Encode(Config{Driller: Driller{Host: "https://xxx", Token: "xxx"}})
+	placeholder := Service{Host: "https://xxx", Token: "xxx"}
+	err = enc.Encode(map[string]Service{"driller": placeholder, "aliyunpan": placeholder})
 	return errors.Join(err, file.Close())
 }

@@ -43,7 +43,7 @@ gearbox update
 
 `gearbox --version` 仅读取本地信息，输出如 `{"cli":"v1.2.3","skill":"v1.2.3"}`。未登记、路径失效或 Skill 缺少有效版本时，`skill` 为 `unknown`。
 
-从 Skill 目录之外执行 `gearbox update`。命令会下载最新 Release 的 [gearbox-version.json](https://github.com/tianyl1984/gearbox/releases/latest/download/gearbox-version.json)，无需 GitHub 令牌或 REST API。若 CLI 或 Skill 版本不同，命令会按文件中的同一个 Tag 下载当前平台的 CLI 和通用 Skill，分别核对 SHA-256，再替换当前执行的 CLI 和整个已登记的 Skill 目录。请将个人文件保存在该目录之外。更新不会读写 Driller 的 `config.json`。
+从 Skill 目录之外执行 `gearbox update`。命令会下载最新 Release 的 [gearbox-version.json](https://github.com/tianyl1984/gearbox/releases/latest/download/gearbox-version.json)，无需 GitHub 令牌或 REST API。若 CLI 或 Skill 版本不同，命令会按文件中的同一个 Tag 下载当前平台的 CLI 和通用 Skill，分别核对 SHA-256，再替换当前执行的 CLI 和整个已登记的 Skill 目录。请将个人文件保存在该目录之外。更新不会读写业务配置 `config.json`。
 
 ```json
 {
@@ -55,23 +55,118 @@ gearbox update
 
 若两个组件均为最新版，返回 `changed: false` 并跳过两个 ZIP 的下载。版本文件缺失、下载失败或校验失败时保留原安装，替换或回读失败时会尝试回滚。也可以直接告诉 Agent「请执行 gearbox update 更新 Gearbox，重新读取 SKILL.md 并报告两个组件的版本变化」。
 
-## 配置 Driller
+## 配置服务
+
+首次查询会在 `~/.config/gearbox/config.json` 创建权限为 `0600` 的模板。只需填写要使用的业务。已有配置会原样保留，接入阿里云盘时在 `driller` 同级添加 `aliyunpan` 即可。
+
+```json
+{
+  "driller": {
+    "host": "https://driller.example.com",
+    "token": "xxx"
+  },
+  "aliyunpan": {
+    "host": "http://127.0.0.1:8080",
+    "token": "xxx"
+  }
+}
+```
+
+- `driller.host` 填 Worker 地址，`driller.token` 填 Worker 的 API 令牌。
+- `aliyunpan.host` 填 `aliyunpan webui` 服务地址，远程访问建议使用 HTTPS。`aliyunpan.token` 填服务启动时设置的 `ALIYUNPAN_WEBUI_API_TOKEN` 值。该令牌与网页登录口令分开配置。服务端还需要登录阿里云盘账号。
+- 两个服务的地址都省略 `/api/...`，令牌都省略 `Bearer` 前缀。
+
+## 浏览阿里云盘
+
+```sh
+gearbox aliyunpan file --help
+gearbox aliyunpan file --list
+gearbox aliyunpan file --list --path "/电影"
+gearbox aliyunpan file --list --path "/电影/纪录片 4K"
+```
+
+`--list` 默认列出服务端当前网盘的根目录 `/`。每次只列出一层，自动读取 `GET /api/files` 的所有分页，按服务端顺序输出 JSON 数组。空目录返回 `[]`。以下是根目录的示例结果。
+
+```json
+[
+  {"index":1,"file_id":"folder-1","name":"电影","path":"/电影","is_folder":true,"size":0,"updated_at":"2026-01-02 08:00:00"},
+  {"index":2,"file_id":"file-2","name":"清单.txt","path":"/清单.txt","is_folder":false,"size":1024,"updated_at":"2026-01-01 08:00:00"}
+]
+```
+
+`index` 由 CLI 在本地生成，文件和目录一起从 1 连续编号，跨页累加，每次查询重新开始。通过 Skill 浏览时，可以说「进入第 1 项」。在上例中，Skill 会用第 1 项的路径 `/电影` 查询下一级。序号仅对当次列表有效。
+
+查看下一级时，选取 `is_folder` 为 `true` 的条目，将完整的 `path` 原样传给 `--path`。在终端中用引号括起包含空格的路径。文件的 `size` 单位为字节，`updated_at` 使用服务端返回的时间。传入文件路径会返回 `invalid_argument`。任一页请求失败时，命令会报错退出，不输出部分结果。
+
+## 下载到阿里云盘 WebUI 服务器
+
+```sh
+gearbox aliyunpan file --download "/电影/示例.mp4"
+gearbox aliyunpan file --download "/电影/纪录片 4K"
+```
+
+每次传入一个文件或子目录的云盘绝对路径。目录会连同其中的内容一起下载。服务器固定保存到 `/data/a1550caff46f42c2847572695905039b`，保留云盘目录结构，无需指定保存位置。第一个示例的文件会保存为 `/data/a1550caff46f42c2847572695905039b/电影/示例.mp4`。CLI 不请求覆盖已有文件。
+
+使用 Skill 时，可以在列出文件后说「下载第 2 项」。Skill 使用已展示列表中 `index` 为 `2` 的条目的完整 `path` 提交任务。
+
+CLI 调用 `POST /api/transfer/download`，随后按任务 ID 回读一次状态。服务器在后台继续下载。示例返回值如下。
+
+```json
+{
+  "job_id": "0123456789abcdef",
+  "state": "running",
+  "path": "/电影/示例.mp4",
+  "save_to": "/data/a1550caff46f42c2847572695905039b"
+}
+```
+
+`queued`、`running`、`paused` 分别表示排队中、下载中和已暂停，`completed` 表示已完成。用 `gearbox aliyunpan task --list` 按 `job_id` 核对后续进度。遇到 `write_unconfirmed` 时先核对已有任务，避免重复提交。
+
+服务器进程需要能写入固定目录，且该目录应在 WebUI 允许访问的范围内。若返回 `permission_denied`，检查服务端的目录白名单。需要显式配置时，可在启动 WebUI 时加入 `--local-root /data/a1550caff46f42c2847572695905039b`，同时保留其他需要开放的根目录。
+
+## 查看下载任务与清理传输记录
+
+```sh
+gearbox aliyunpan task --list
+gearbox aliyunpan task --clear --dry-run
+gearbox aliyunpan task --clear
+```
+
+`--list` 只返回下载任务，最新的排在前面。没有下载任务时返回 `[]`。`index` 是本次列表的序号，跟踪同一任务时使用 `job_id`。`speed` 单位为字节/秒，`created_at` 为 Unix 毫秒时间戳。
+
+```json
+[
+  {
+    "index": 1,
+    "job_id": "0123456789abcdef",
+    "title": "示例.mp4",
+    "state": "running",
+    "save_to": "/data/a1550caff46f42c2847572695905039b",
+    "files_total": 1,
+    "files_done": 0,
+    "files_failed": 0,
+    "bytes_total": 4194304,
+    "bytes_done": 1048576,
+    "speed": 524288,
+    "created_at": 1767312000000
+  }
+]
+```
+
+**`--clear` 与 WebUI 的「清理已结束」范围一致，会清理上传和下载两类记录。** 包括已完成（`completed`）、失败（`failed`）和已取消（`canceled`）的任务。排队中、运行中和已暂停的任务会保留，云盘文件和服务器上的文件均不受影响。
+
+`--clear --dry-run` 在 `candidates` 中列出待清理记录的 ID、类型、名称和状态，不执行清理。实际执行 `--clear` 时按服务端当时的状态批量清理并回读核对，`removed` 为服务器实际移除的条数。没有已结束记录时跳过写请求，返回 `changed: false` 和 `removed: 0`。
+
+```json
+{"action":"clear","changed":true,"dry_run":false,"removed":3}
+```
+
+## 查询 Driller
 
 ```sh
 gearbox driller group --help
 gearbox driller rule --help
 gearbox driller rule --search aaa
-```
-
-首次查询会创建 `~/.config/gearbox/config.json`，权限为 `0600`。将两个占位值替换为 Worker 的访问地址和 API 令牌，然后重新执行查询。地址无需包含 `/api/listRule`，令牌无需包含 `Bearer` 前缀。
-
-```json
-{
-  "driller": {
-    "host": "https://xxx",
-    "token": "xxx"
-  }
-}
 ```
 
 ## 管理代理分组
@@ -155,15 +250,17 @@ CLI 核验的是 Driller 保存的规则。当前 `cf-worker-driller/server/conf
 
 ## Agent 调用约定
 
+- 浏览云盘时先用 `gearbox aliyunpan file --list` 查看根目录，或用 `--path` 指定已知目录。将返回的目录路径作为单个参数传入，保留首尾空格。
+- 查下载进度时运行 `gearbox aliyunpan task --list`。仅在用户要求清理已结束的上传和下载记录时运行 `gearbox aliyunpan task --clear`。预览时加 `--dry-run`。
 - `gearbox driller group --help` 和 `gearbox driller rule --help` 输出 JSON。调用进程时可以把整个 JSON 对象序列化为一个参数，或给 `--add`、`--update` 传 `-` 并通过标准输入写入 JSON。避免将用户输入拼接成 shell 命令。
 - 先用 `--search` 获取候选项，核对分组名称或规则匹配条件和 ID。搜索可能返回多条结果，不应直接选第一条。
-- 所有写操作均可加 `--dry-run`。预览会读取当前配置和远程记录，不调用写接口。预览不会锁定记录，实际执行时会重新读取。
+- Driller 写操作均可加 `--dry-run`。预览会读取当前配置和远程记录，不调用写接口。预览不会锁定记录，实际执行时会重新读取。
 
 ```sh
 printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --dry-run
 ```
 
-成功时退出码为 `0`，标准输出是一个 JSON 值。查询返回数组。写操作返回变更前后的记录。下例展示新增规则的返回值。
+成功时退出码为 `0`，标准输出是一个 JSON 值。查询返回数组，云盘下载返回任务信息，清理返回移除数量，Driller 写操作返回变更前后的记录。下例展示新增规则的返回值。
 
 ```json
 {
@@ -195,7 +292,10 @@ printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --
 | `install_error` | 检查正式 Skill 目录，重新执行安装脚本以登记路径 |
 | `update_error` | 根据具体原因检查下载、版本校验和文件占用情况，回滚失败时保留错误中给出的备份 |
 | `config_error`、`auth_failed` | 检查本地配置或令牌 |
-| `not_found` | 重新查询目标，确认 ID |
+| `not_logged_in` | 在 WebUI 中登录阿里云盘账号 |
+| `permission_denied` | 检查 WebUI 允许访问的目录是否包含固定下载目录 |
+| `download_failed` | 下载任务失败或已取消，按任务 ID 在 WebUI 核对详情 |
+| `not_found` | 核对云盘路径和服务地址，或重新查询 Driller 目标并确认 ID |
 | `conflict` | 存在同名分组，或同类型和匹配条件的规则，核对后按 ID 操作 |
 | `write_unconfirmed` | 写入可能已生效，先查询核对，避免直接重试 |
 | `api_error`、`request_failed`、`invalid_response` | 检查服务地址、网络和接口响应 |
@@ -238,6 +338,6 @@ curl -fL -O https://github.com/tianyl1984/gearbox/releases/latest/download/gearb
 
 要固定版本，将路径中的 `releases/latest/download/` 换成 `releases/download/v1.2.3/`。
 
-工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`，需要仓库允许 `contents: write` 和创建版本标签。无需配置个人令牌或 Driller 凭据。普通推送不会触发发布。
+工作流使用 GitHub 自动提供的 `GITHUB_TOKEN`，需要仓库允许 `contents: write` 和创建版本标签。无需配置个人令牌或业务凭据。普通推送不会触发发布。
 
 已有 Release 或同名标签指向其他提交时，工作流会停止。如果标签已推送但尚未创建 Release，可在原提交上重跑该版本。

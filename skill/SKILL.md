@@ -1,6 +1,6 @@
 ---
 name: gearbox
-description: 在 macOS 或 Windows 上安装 Gearbox、查看版本、同时更新 CLI 和 Skill，或管理 Driller 代理分组和分流规则，包括查询、配置节点过滤、设置直连或阻断、指定代理组、调整排序、启停和删除。
+description: 在 macOS 或 Windows 上安装 Gearbox、查看版本、同时更新 CLI 和 Skill，浏览阿里云盘（aliyunpan），按序号或路径下载文件和文件夹到服务器，查看下载进度，清理已结束的传输任务，或管理 Driller 代理分组和分流规则，包括查询、配置节点过滤、设置直连或阻断、指定代理组、调整排序、启停和删除。
 metadata:
   version: "__VERSION__"
 ---
@@ -24,8 +24,9 @@ metadata:
 - 仅在用户明确要求更新时，从 Skill 目录之外运行 `gearbox update`。此命令同时替换 CLI 和整个已登记的 Skill 目录。根据 `changed`、`before` 和 `after` 报告结果。更新成功后重新读取正式目录中的 `SKILL.md`。
 - 若返回 `install_error`，核对正式目录并按上面的安装步骤修复。旧版本缺少更新命令或安装脚本不支持目录参数时，先从 [最新发布包](https://github.com/tianyl1984/gearbox/releases/latest/download/gearbox-skill.zip) 安装新版 Skill。其他失败请报告具体错误，避免盲目重试。
 
-安装、查看版本和更新都无需 Driller 令牌。不要通过查询或写入分流规则验证安装。
+安装、查看版本和更新都无需业务令牌。只用 `gearbox --version` 验证安装。
 
 ## 业务文档
 
+- [阿里云盘浏览、下载与任务管理](references/aliyunpan.md)（按序号选择文件，查看下载进度，清理已结束的上传和下载记录）
 - [Driller 代理分组与分流规则](references/driller.md)
