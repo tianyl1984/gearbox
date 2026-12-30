@@ -26,6 +26,9 @@ func Load(name string) (Service, error) {
 		if err := createTemplate(path); err != nil {
 			return cfg, fmt.Errorf("创建配置文件失败: %w", err)
 		}
+		if name == "aria2" {
+			return cfg, fmt.Errorf("已创建 %s，请填写 aria2.host，启用 RPC 密钥时填写 aria2.token 后重试", path)
+		}
 		return cfg, fmt.Errorf("已创建 %s，请填写 %s.host 和 %s.token 后重试", path, name, name)
 	}
 	if err != nil {
@@ -54,6 +57,10 @@ func createTemplate(path string) error {
 	enc := json.NewEncoder(file)
 	enc.SetIndent("", "  ")
 	placeholder := Service{Host: "https://xxx", Token: "xxx"}
-	err = enc.Encode(map[string]Service{"driller": placeholder, "aliyunpan": placeholder})
+	err = enc.Encode(map[string]Service{
+		"driller":   placeholder,
+		"aliyunpan": placeholder,
+		"aria2":     {Host: placeholder.Host},
+	})
 	return errors.Join(err, file.Close())
 }

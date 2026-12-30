@@ -31,8 +31,19 @@ func writeConfig(t *testing.T, path, contents string) {
 	}
 }
 
-// Check the entire request sequence, including any unexpected retries or writes.
 func expectServiceRequests(t *testing.T, service string, count int, handle func(int, http.ResponseWriter, *http.Request)) {
+	t.Helper()
+	url := expectHTTPRequests(t, count, func(i int, w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Error("expected Bearer token")
+		}
+		handle(i, w, r)
+	})
+	writeConfig(t, configPath(t), fmt.Sprintf(`{"%s":{"host":"%s","token":"test-token"}}`, service, url))
+}
+
+// Check the entire request sequence, including any unexpected retries or writes.
+func expectHTTPRequests(t *testing.T, count int, handle func(int, http.ResponseWriter, *http.Request)) string {
 	t.Helper()
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,9 +53,6 @@ func expectServiceRequests(t *testing.T, service string, count int, handle func(
 			w.WriteHeader(500)
 			return
 		}
-		if r.Header.Get("Authorization") != "Bearer test-token" {
-			t.Error("expected Bearer token")
-		}
 		handle(i, w, r)
 	}))
 	t.Cleanup(func() {
@@ -53,7 +61,7 @@ func expectServiceRequests(t *testing.T, service string, count int, handle func(
 			t.Errorf("got %d requests, want %d", n, count)
 		}
 	})
-	writeConfig(t, configPath(t), fmt.Sprintf(`{"%s":{"host":"%s","token":"test-token"}}`, service, server.URL))
+	return server.URL
 }
 
 func invoke(t *testing.T, wantExit int, args ...string) string {

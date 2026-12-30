@@ -57,7 +57,7 @@ gearbox update
 
 ## 配置服务
 
-首次查询会在 `~/.config/gearbox/config.json` 创建权限为 `0600` 的模板。只需填写要使用的业务。已有配置会原样保留，接入阿里云盘时在 `driller` 同级添加 `aliyunpan` 即可。
+首次查询会在 `~/.config/gearbox/config.json` 创建权限为 `0600` 的模板。只需填写要使用的业务。已有配置会原样保留，接入新服务时在顶层添加对应的配置即可。
 
 ```json
 {
@@ -68,13 +68,70 @@ gearbox update
   "aliyunpan": {
     "host": "http://127.0.0.1:8080",
     "token": "xxx"
+  },
+  "aria2": {
+    "host": "http://127.0.0.1:6800/jsonrpc",
+    "token": ""
   }
 }
 ```
 
 - `driller.host` 填 Worker 地址，`driller.token` 填 Worker 的 API 令牌。
 - `aliyunpan.host` 填 `aliyunpan webui` 服务地址，远程访问建议使用 HTTPS。`aliyunpan.token` 填服务启动时设置的 `ALIYUNPAN_WEBUI_API_TOKEN` 值。该令牌与网页登录口令分开配置。服务端还需要登录阿里云盘账号。
-- 两个服务的地址都省略 `/api/...`，令牌都省略 `Bearer` 前缀。
+- Driller 和阿里云盘的地址都省略 `/api/...`，令牌都省略 `Bearer` 前缀。
+- `aria2.host` 填 [aria2 JSON-RPC](https://aria2.github.io/manual/en/html/aria2c.html#rpc-interface) 的 HTTP(S) 地址。只填主机和端口时自动补上 `/jsonrpc`，使用反向代理时填写完整路径。`aria2.token` 填服务端 `--rpc-secret` 的值，省略 `token:` 前缀。未设置密钥时留空。远程连接建议使用 HTTPS 并设置密钥。
+
+## 用 aria2 下载
+
+先在下载服务器上启用 aria2 的 RPC 功能（`aria2c --enable-rpc`）。配置好地址和密钥后，用 `--list` 检查连接。以下命令每次提交一个下载，由服务器在默认下载目录中后台执行。
+
+```sh
+gearbox aria2 --help
+gearbox aria2 --list
+gearbox aria2 --add "https://example.com/file.zip"
+gearbox aria2 --add "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=example"
+gearbox aria2 --torrent "./示例 文件.torrent"
+```
+
+`--add` 支持 HTTP、HTTPS、FTP 和磁力链接。包含 `&` 等字符的地址请用引号括起。`--torrent` 读取运行 Gearbox 的机器上的 `.torrent` 文件并上传内容，服务器无需访问本地路径。
+
+提交后 CLI 用返回的 GID 回读一次任务。以下是新增和 `--status` 查询的示例结果。
+
+```json
+{
+  "gid": "0123456789abcdef",
+  "status": "active",
+  "name": "file.zip",
+  "bytes_total": 10485760,
+  "bytes_done": 5242880,
+  "speed": 1048576,
+  "save_to": "/downloads"
+}
+```
+
+### 查看任务状态
+
+```sh
+gearbox aria2 --list
+gearbox aria2 --status 0123456789abcdef
+```
+
+`--list` 依次列出活动、等待（含暂停）和已停止的任务，自动翻页，空列表返回 `[]`。`index` 仅在当次查询中有效。用完整的 16 位十六进制 `gid` 查询单个任务。
+
+- `active` 表示下载或做种中，`seeder: true` 表示本机正在做种。`waiting` 表示排队，`paused` 表示已暂停。`complete`、`error` 和 `removed` 分别表示已完成、失败和已移除。失败时可查看 `error_code`。
+- `bytes_done` 和 `bytes_total` 单位为字节，`speed` 单位为字节/秒。刚提交时 `name` 可能为空，`bytes_total` 为 0 时可能尚未获取大小。
+- 磁力链接获取元数据后可能生成新任务。若结果包含 `followed_by`，用其中的 GID 查询实际文件下载进度。
+
+### 清理已完成的 aria2 记录
+
+```sh
+gearbox aria2 --clear --dry-run
+gearbox aria2 --clear
+```
+
+预览在 `candidates` 中列出本次可清理的记录。**去掉 `--dry-run` 会直接执行**，仅移除执行时状态为 `complete` 的记录，保留已下载的文件和所有其他状态的任务，包括仍在做种的任务。
+
+CLI 先读完已停止任务的所有分页，再按 GID 逐条清理并回读核对。成功时返回清理数量，例如 `{"action":"clear","changed":true,"dry_run":false,"removed":2}`。没有符合条件的记录时跳过写入。若遇到 `write_unconfirmed`，先用 `--list` 或 `--clear --dry-run` 核对，避免重复操作。
 
 ## 浏览阿里云盘
 
@@ -312,7 +369,8 @@ CLI 核验的是 Driller 保存的规则。当前 `cf-worker-driller/server/conf
 - 浏览云盘时先用 `gearbox aliyunpan file --list` 查看根目录，或用 `--path` 指定已知目录。将返回的目录路径作为单个参数传入，保留首尾空格。
 - 重命名时由 Skill 确定候选名称，先用 `--dry-run` 预览。用户确认后复用同一名称，按 `file_id` 核对目标。
 - 删除前运行 `gearbox aliyunpan file --delete <云盘绝对路径> --dry-run`，核对 `path` 和 `file_id`，向用户确认待移入回收站的条目。
-- 查下载进度时运行 `gearbox aliyunpan task --list`。仅在用户要求清理已结束的上传和下载记录时运行 `gearbox aliyunpan task --clear`。预览时加 `--dry-run`。
+- 查阿里云盘下载进度时运行 `gearbox aliyunpan task --list`。仅在用户要求清理已结束的上传和下载记录时运行 `gearbox aliyunpan task --clear`。预览时加 `--dry-run`。
+- 用 `gearbox aria2 --add` 提交链接，用 `--torrent` 上传种子。查询进度用 `--list` 或 `--status <GID>`。清理 aria2 已完成记录用 `gearbox aria2 --clear`，预览时加 `--dry-run`。
 - `gearbox driller group --help` 和 `gearbox driller rule --help` 输出 JSON。调用进程时可以把整个 JSON 对象序列化为一个参数，或给 `--add`、`--update` 传 `-` 并通过标准输入写入 JSON。避免将用户输入拼接成 shell 命令。
 - 先用 `--search` 获取候选项，核对分组名称或规则匹配条件和 ID。搜索可能返回多条结果，不应直接选第一条。
 - Driller 写操作均可加 `--dry-run`。预览会读取当前配置和远程记录，不调用写接口。预览不会锁定记录，实际执行时会重新读取。
@@ -321,7 +379,7 @@ CLI 核验的是 Driller 保存的规则。当前 `cf-worker-driller/server/conf
 printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --dry-run
 ```
 
-成功时退出码为 `0`，标准输出是一个 JSON 值。查询返回数组，云盘重命名返回新旧路径，删除返回逐项结果，下载返回任务信息，清理返回移除数量，Driller 写操作返回变更前后的记录。下例展示新增规则的返回值。
+成功时退出码为 `0`，标准输出是一个 JSON 值。列表查询返回数组，云盘重命名返回新旧路径，删除返回逐项结果，下载和单项状态查询返回任务信息，清理返回移除数量，Driller 写操作返回变更前后的记录。下例展示新增规则的返回值。
 
 ```json
 {
@@ -355,9 +413,9 @@ printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --
 | `config_error`、`auth_failed` | 检查本地配置或令牌 |
 | `not_logged_in` | 在 WebUI 中登录阿里云盘账号 |
 | `permission_denied` | 检查 WebUI 允许访问的目录是否包含固定下载目录 |
-| `download_failed` | 下载任务失败或已取消，按任务 ID 在 WebUI 核对详情 |
+| `download_failed` | 下载任务失败或已取消，用 aria2 的 `--status <GID>` 或阿里云盘 WebUI 核对详情 |
 | `delete_failed` | 按 `items` 逐项核对云盘删除结果，保留已成功项的记录 |
-| `not_found` | 核对云盘路径和服务地址，或重新查询 Driller 目标并确认 ID |
+| `not_found` | 核对 aria2 任务 GID、云盘路径和服务地址，或重新查询 Driller 目标并确认 ID |
 | `conflict` | 云盘重命名时选择未占用的新名称。Driller 存在同名分组或同类型和匹配条件的规则时，核对后按 ID 操作 |
 | `write_unconfirmed` | 写入可能已生效，先查询核对，避免直接重试 |
 | `api_error`、`request_failed`、`invalid_response` | 检查服务地址、网络和接口响应 |

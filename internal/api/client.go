@@ -1,4 +1,4 @@
-// Package api 为使用 Bearer 令牌的业务提供 HTTP 请求，响应由各业务解析。
+// Package api 提供服务地址校验、HTTP 客户端和 Bearer 认证请求。
 package api
 
 import (
@@ -19,24 +19,39 @@ type Client struct {
 }
 
 func New(service string) (*Client, error) {
+	base, token, err := LoadService(service)
+	if err != nil {
+		return nil, err
+	}
+	if token == "" || token == "xxx" {
+		return nil, cli.Errorf("config_error", "请在 ~/.config/gearbox/config.json 中填写 %s.host 和 %s.token", service, service)
+	}
+	return &Client{base, token, NewHTTPClient()}, nil
+}
+
+// LoadService 只校验地址，令牌是否必填及其传递方式由服务决定。
+func LoadService(service string) (*url.URL, string, error) {
 	cfg, err := config.Load(service)
 	if err != nil {
-		return nil, cli.Errorf("config_error", "%v", err)
+		return nil, "", cli.Errorf("config_error", "%v", err)
 	}
 	host := strings.TrimSpace(cfg.Host)
-	token := strings.TrimSpace(cfg.Token)
-	if host == "" || host == "https://xxx" || token == "" || token == "xxx" {
-		return nil, cli.Errorf("config_error", "请在 ~/.config/gearbox/config.json 中填写 %s.host 和 %s.token", service, service)
+	if host == "" || host == "https://xxx" {
+		return nil, "", cli.Errorf("config_error", "请在 ~/.config/gearbox/config.json 中填写 %s.host", service)
 	}
 	base, err := url.Parse(host)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Hostname() == "" ||
 		base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
-		return nil, cli.Errorf("config_error", "%s.host 应为不带账号、查询参数或片段的 HTTP(S) 地址", service)
+		return nil, "", cli.Errorf("config_error", "%s.host 应为不带账号、查询参数或片段的 HTTP(S) 地址", service)
 	}
-	return &Client{base, token, &http.Client{
+	return base, strings.TrimSpace(cfg.Token), nil
+}
+
+func NewHTTPClient() *http.Client {
+	return &http.Client{
 		Timeout:       15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	}
 }
 
 func (c *Client) Do(method, endpoint string, query url.Values, body io.Reader) (*http.Response, error) {
