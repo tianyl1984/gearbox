@@ -98,6 +98,65 @@ gearbox aliyunpan file --list --path "/电影/纪录片 4K"
 
 查看下一级时，选取 `is_folder` 为 `true` 的条目，将完整的 `path` 原样传给 `--path`。在终端中用引号括起包含空格的路径。文件的 `size` 单位为字节，`updated_at` 使用服务端返回的时间。传入文件路径会返回 `invalid_argument`。任一页请求失败时，命令会报错退出，不输出部分结果。
 
+## 重命名云盘文件和目录
+
+使用 Skill 时，可以说「重命名第 2 项」或「把第 2 项改名为 旅行记录.mp4」。未指定新名称时，Skill 将开头至多两个连续汉字的小写无声调全拼加在原名前面，例如 `流浪地球.mp4` → `liulang流浪地球.mp4`。首字符为英文、数字或符号等非汉字时，加一个随机小写字母，例如 `2026.zip` → `k2026.zip`。Skill 先展示新旧名称，确认后按展示的名称执行。
+
+CLI 要求显式传入原路径和新名称。一次重命名一个文件或子目录，保留所在目录。先用 `--dry-run` 预览，核对后去掉该参数直接提交。
+
+```sh
+gearbox aliyunpan file --rename "/电影/流浪地球.mp4" --new-name "liulang流浪地球.mp4" --dry-run
+gearbox aliyunpan file --rename "/电影/流浪地球.mp4" --new-name "liulang流浪地球.mp4"
+```
+
+`--new-name` 是包含所需扩展名的完整新名称，不能包含目录分隔符。新名称以 `-` 开头时使用 `--new-name=-示例.mp4`。与 WebUI 一致，新名称首尾空白会被去掉。禁止重命名根目录。同目录下已有目标名称时返回 `conflict`，不会覆盖。
+
+预览或名称未变时跳过写入，返回 `changed: false`。提交时调用 `POST /api/files/rename`，回读父目录核对文件 ID 和新路径。以下是成功改名的示例。
+
+```json
+{
+  "action": "rename",
+  "dry_run": false,
+  "changed": true,
+  "file_id": "file-1",
+  "is_folder": false,
+  "old_name": "流浪地球.mp4",
+  "new_name": "liulang流浪地球.mp4",
+  "old_path": "/电影/流浪地球.mp4",
+  "new_path": "/电影/liulang流浪地球.mp4"
+}
+```
+
+## 删除云盘文件和目录
+
+与 WebUI 的「删除」一致，选中的文件或整个目录会移入**云盘回收站**。服务器已下载的副本会保留。每项传一个 `--delete`，先用 `--dry-run` 查看完整路径、文件 ID 和类型。
+
+```sh
+gearbox aliyunpan file --delete "/电影/示例.mp4" --dry-run
+gearbox aliyunpan file --delete "/电影/示例.mp4" --delete "/电影/旧目录" --dry-run
+```
+
+**去掉 `--dry-run` 会直接执行，CLI 不再询问。** 使用 Skill 时，可以说「删除第 2、4 项」。Skill 会根据已展示的列表定位条目，预览并列出完整路径和数量，等你确认后再执行。
+
+只接受具体的云盘绝对路径，按原名匹配，不展开通配符。禁止选择根目录、重复路径，或同时选择目录和它的子项。执行前会重新查询父目录，任一目标不存在时整批不提交。预览不会锁定文件，确认期间请避免切换网盘或替换同名文件。
+
+CLI 调用 `POST /api/files/delete`，随后回读父目录，核对服务端返回的成功项。以下是上面两项都删除成功时的结果。
+
+```json
+{
+  "action": "delete",
+  "dry_run": false,
+  "changed": true,
+  "removed": 2,
+  "items": [
+    {"path":"/电影/示例.mp4","file_id":"file-1","is_folder":false,"state":"trashed"},
+    {"path":"/电影/旧目录","file_id":"folder-2","is_folder":true,"state":"trashed"}
+  ]
+}
+```
+
+`removed` 按选中项计数，目录只算一项。预览时 `changed` 为 `false`，`removed` 为 0，状态为 `pending`。批量删除可能部分成功，遇到失败或无法确认的条目时命令退出码为 1。查看标准错误中的 `items`，按 `trashed`（已移入回收站）、`failed`（失败）和 `unconfirmed`（待核对）区分结果，避免整批重试。
+
 ## 下载到阿里云盘 WebUI 服务器
 
 ```sh
@@ -251,6 +310,8 @@ CLI 核验的是 Driller 保存的规则。当前 `cf-worker-driller/server/conf
 ## Agent 调用约定
 
 - 浏览云盘时先用 `gearbox aliyunpan file --list` 查看根目录，或用 `--path` 指定已知目录。将返回的目录路径作为单个参数传入，保留首尾空格。
+- 重命名时由 Skill 确定候选名称，先用 `--dry-run` 预览。用户确认后复用同一名称，按 `file_id` 核对目标。
+- 删除前运行 `gearbox aliyunpan file --delete <云盘绝对路径> --dry-run`，核对 `path` 和 `file_id`，向用户确认待移入回收站的条目。
 - 查下载进度时运行 `gearbox aliyunpan task --list`。仅在用户要求清理已结束的上传和下载记录时运行 `gearbox aliyunpan task --clear`。预览时加 `--dry-run`。
 - `gearbox driller group --help` 和 `gearbox driller rule --help` 输出 JSON。调用进程时可以把整个 JSON 对象序列化为一个参数，或给 `--add`、`--update` 传 `-` 并通过标准输入写入 JSON。避免将用户输入拼接成 shell 命令。
 - 先用 `--search` 获取候选项，核对分组名称或规则匹配条件和 ID。搜索可能返回多条结果，不应直接选第一条。
@@ -260,7 +321,7 @@ CLI 核验的是 Driller 保存的规则。当前 `cf-worker-driller/server/conf
 printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --dry-run
 ```
 
-成功时退出码为 `0`，标准输出是一个 JSON 值。查询返回数组，云盘下载返回任务信息，清理返回移除数量，Driller 写操作返回变更前后的记录。下例展示新增规则的返回值。
+成功时退出码为 `0`，标准输出是一个 JSON 值。查询返回数组，云盘重命名返回新旧路径，删除返回逐项结果，下载返回任务信息，清理返回移除数量，Driller 写操作返回变更前后的记录。下例展示新增规则的返回值。
 
 ```json
 {
@@ -295,8 +356,9 @@ printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --
 | `not_logged_in` | 在 WebUI 中登录阿里云盘账号 |
 | `permission_denied` | 检查 WebUI 允许访问的目录是否包含固定下载目录 |
 | `download_failed` | 下载任务失败或已取消，按任务 ID 在 WebUI 核对详情 |
+| `delete_failed` | 按 `items` 逐项核对云盘删除结果，保留已成功项的记录 |
 | `not_found` | 核对云盘路径和服务地址，或重新查询 Driller 目标并确认 ID |
-| `conflict` | 存在同名分组，或同类型和匹配条件的规则，核对后按 ID 操作 |
+| `conflict` | 云盘重命名时选择未占用的新名称。Driller 存在同名分组或同类型和匹配条件的规则时，核对后按 ID 操作 |
 | `write_unconfirmed` | 写入可能已生效，先查询核对，避免直接重试 |
 | `api_error`、`request_failed`、`invalid_response` | 检查服务地址、网络和接口响应 |
 | `internal_error` | 检查 CLI 运行环境和输出通道 |

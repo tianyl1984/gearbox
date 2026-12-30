@@ -24,7 +24,7 @@ func post(c *api.Client, endpoint string, payload, data any) error {
 	err = request(c, http.MethodPost, endpoint, nil, bytes.NewReader(body), data)
 	var failure *cli.Error
 	if errors.As(err, &failure) && (failure.Code == "request_failed" || failure.Code == "invalid_response") {
-		return cli.Errorf("write_unconfirmed", "无法确认 /api/%s 的执行结果，请先在 WebUI 核对传输任务: %v", endpoint, err)
+		return cli.Errorf("write_unconfirmed", "无法确认 /api/%s 的执行结果，请先在 WebUI 核对: %v", endpoint, err)
 	}
 	return err
 }
@@ -36,7 +36,7 @@ func request(c *api.Client, method, endpoint string, query url.Values, body io.R
 	}
 	defer resp.Body.Close()
 	if method == http.MethodPost && resp.StatusCode >= 500 {
-		return cli.Errorf("write_unconfirmed", "提交 /api/%s 时服务返回 %d，请先在 WebUI 核对传输任务", endpoint, resp.StatusCode)
+		return cli.Errorf("write_unconfirmed", "提交 /api/%s 时服务返回 %d，请先在 WebUI 核对", endpoint, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return apiError(endpoint, resp.StatusCode)

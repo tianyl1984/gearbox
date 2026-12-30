@@ -15,7 +15,9 @@ import (
 func TestAliyunpanArguments(t *testing.T) {
 	path := configPath(t)
 	for _, args := range [][]string{{"--help"}, {"aliyunpan"}, {"aliyunpan", "-h"}, {"aliyunpan", "file", "--help"}} {
-		if !strings.Contains(invoke(t, 0, args...), "gearbox aliyunpan file --list") {
+		help := invoke(t, 0, args...)
+		if !strings.Contains(help, "gearbox aliyunpan file --list") || !strings.Contains(help, "file --delete") ||
+			!strings.Contains(help, "file --rename") || !strings.Contains(help, "--new-name") {
 			t.Fatalf("missing file usage: %v", args)
 		}
 	}
@@ -29,8 +31,29 @@ func TestAliyunpanArguments(t *testing.T) {
 		{"file", "--download", "/a", "--download", "/b"}, {"file", "--download", "/a", "/b"},
 		{"file", "--list", "--download", "/a"}, {"file", "--download", "/a", "--path", "/b"},
 		{"file", "--download", "/a", "--save-to", "/tmp"},
+		{"file", "--rename"}, {"file", "--rename", "/a"}, {"file", "--rename", "/a", "--dry-run"},
+		{"file", "--rename", "/", "--new-name", "b"}, {"file", "--rename", "a", "--new-name", "b"},
+		{"file", "--rename", "/a", "--new-name", ""}, {"file", "--rename", "/a", "--new-name", "  "},
+		{"file", "--rename", "/a", "--new-name", " . "}, {"file", "--rename", "/a", "--new-name", ".."},
+		{"file", "--rename", "/a", "--new-name", "b/c"}, {"file", "--rename", "/a", "--new-name", `b\c`},
+		{"file", "--rename", "/a", "--new-name", "--dry-run"}, {"file", "--rename", "/a", "--new-name", "--help"},
+		{"file", "--rename", "/a", "--new-name", "b", "--dry-run=false"},
+		{"file", "--rename", "/a", "--new-name", "b", "--new-name", "c"},
+		{"file", "--rename", "/a", "--new-name", "b", "--rename", "/c"},
+		{"file", "--rename", "/a", "--new-name", "b", "--delete", "/c"},
+		{"file", "--rename", "/a", "--new-name", "b", "--path", "/"},
+		{"file", "--list", "--new-name", "b"}, {"file", "--delete", "/a", "--new-name", "b"},
+		{"file", "--download", "/a", "--new-name", "b"},
+		{"file", "--delete"}, {"file", "--delete", ""}, {"file", "--delete", "2"},
+		{"file", "--delete", "/"}, {"file", "--delete", "/ "}, {"file", "--delete", "/a/../b"},
+		{"file", "--delete", "/a//b"}, {"file", "--delete", `/a\b`}, {"file", "--delete", "/a", "/b"},
+		{"file", "--delete", "/a", "--delete", "/a/"}, {"file", "--delete", "/a/b/c", "--delete", "/a"},
+		{"file", "--delete", "/a", "--list"}, {"file", "--delete", "/a", "--path", "/b"},
+		{"file", "--download", "/a", "--delete", "/b"}, {"file", "--delete", "/a", "--dry-run=false"},
+		{"file", "--delete", "/a", "--dry-run", "--dry-run"}, {"file", "--dry-run"},
+		{"file", "--list", "--dry-run"}, {"file", "--download", "/a", "--dry-run"},
 	} {
-		invoke(t, 1, append([]string{"aliyunpan"}, args...)...)
+		expectAliyunpanFailure(t, args[0], "invalid_argument", args[1:]...)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("help and invalid arguments should not initialize configuration")
@@ -57,6 +80,24 @@ func TestAliyunpanConfig(t *testing.T) {
 		if data, err := os.ReadFile(path); err != nil || string(data) != cfg {
 			t.Fatal("existing configuration was overwritten")
 		}
+	}
+}
+
+func fileListPage(files, marker string) string {
+	return `{"code":0,"data":{"target":{"path":"/电影","isFolder":true,"driveId":"d1"},"files":[` + files + `],"nextMarker":"` + marker + `"}}`
+}
+
+func expectParentList(t *testing.T, r *http.Request, dir, driveID, marker string) {
+	t.Helper()
+	query := url.Values{"path": {dir}}
+	if driveID != "" {
+		query.Set("driveId", driveID)
+	}
+	if marker != "" {
+		query.Set("marker", marker)
+	}
+	if r.Method != "GET" || r.URL.Path != "/api/files" || !reflect.DeepEqual(r.URL.Query(), query) {
+		t.Errorf("expected GET /api/files with %v, got %s %s", query, r.Method, r.RequestURI)
 	}
 }
 
