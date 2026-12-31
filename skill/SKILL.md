@@ -28,7 +28,7 @@ metadata:
 
 ## 业务文档
 
-- [文件中转下载](references/tunnel.md)（提交 HTTP(S) 地址、按任务 ID 查询状态、获取直链、下载到本地和删除任务记录）
+- [文件中转下载](references/tunnel.md)（提交 HTTP(S) 地址、列出所有任务、按任务 ID 查询状态、获取直链、下载到本地和删除任务记录）
 - [aria2 下载任务](references/aria2.md)（提交下载地址、磁力链接或本地种子，按 GID 查询进度，仅清理已完成记录）
 - [阿里云盘文件与任务管理](references/aliyunpan.md)（按序号浏览、下载、重命名或删除，查看下载进度，清理已结束的传输记录。未指定新名称时由 Skill 建议。重命名和删除前先预览并向用户确认）
 - [Driller 代理分组与分流规则](references/driller.md)

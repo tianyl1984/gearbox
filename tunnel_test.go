@@ -55,7 +55,7 @@ func TestTunnelArguments(t *testing.T) {
 	cfg := configPath(t)
 	for _, args := range [][]string{{"--help"}, {"tunnel"}, {"tunnel", "--help"}, {"tunnel", "-h"}} {
 		help := invoke(t, 0, args...)
-		for _, op := range []string{"add", "status", "url", "download", "delete"} {
+		for _, op := range []string{"add", "list", "status", "url", "download", "delete"} {
 			if !strings.Contains(help, "gearbox tunnel --"+op) {
 				t.Errorf("missing --%s in %s", op, help)
 			}
@@ -65,6 +65,8 @@ func TestTunnelArguments(t *testing.T) {
 		{"--unknown"}, {"--add"}, {"--add", "file:///test-token"}, {"--add", "ftp://example.com"},
 		{"--add", "https://"}, {"--add", "https://example.com/\r\nx"}, {"--add", tunnelSource, "--dry-run"},
 		{"--add", tunnelSource, "--status", "job-1"}, {"--status", " "}, {"--url", "../invalid"},
+		{"--list", "extra"}, {"--list=false"}, {"--list", "--list"}, {"--list", "--dry-run"},
+		{"--list", "--output", "a"}, {"--delete", "job-1", "--list"}, {"--list", "--status", "job-1"},
 		{"--status", "job-1", "extra"}, {"--url", "job-1", "--output", "a"},
 		{"--download", "job-1", "--output", ""}, {"--download", "job-1", "--output", "a", "--output", "b"},
 		{"--delete", "--dry-run"}, {"--delete", "job-1", "--dry-run=false"},
@@ -271,4 +273,99 @@ func TestTunnelDefaultFilename(t *testing.T) {
 	}
 	expectTunnelError(t, "invalid_argument", "--download", "job-1")
 	expectTunnelError(t, "invalid_argument", "--download", "job-1")
+}
+
+func expectTunnelList(t *testing.T, pages ...string) {
+	t.Helper()
+	expectServiceRequests(t, "tunnel", len(pages), func(i int, w http.ResponseWriter, r *http.Request) {
+		want := map[string]any{"limit": float64(200)}
+		if i != 0 {
+			want["cursor"] = "cursor-1"
+		}
+		var body map[string]any
+		if r.Method != "POST" || r.RequestURI != "/api/taskList" || r.Header.Get("Content-Type") != "application/json" ||
+			json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body, want) {
+			t.Errorf("unexpected page request %d: %s %s %v", i, r.Method, r.RequestURI, body)
+		}
+		fmt.Fprint(w, pages[i])
+	})
+}
+
+func TestTunnelList(t *testing.T) {
+	expectTunnelList(t,
+		`{"list":[
+			{"id":"job-3","type":"url","status":"running","url":"https://source.example/?sig=test-token",
+			 "stage":"upload","transferred":10,"total":20,"createdAt":1800000000001},
+			{"id":"job-2","type":"docker","status":"success","filename":"sample.tar","size":42,
+			 "downloadUrl":"https://cdn.example/?sig=test-token","createdAt":1800000000000}
+		],"nextCursor":"cursor-1"}`,
+		`{"list":[{"id":"job-1","type":"url","status":"failed","createdAt":1800000000000,
+			"error":"GET https://example.org/?token=test-token failed"}],"nextCursor":""}`)
+	raw := invoke(t, 0, "tunnel", "--list")
+	var got []struct {
+		Index                                int
+		TaskID                               string `json:"task_id"`
+		Status, Type, Filename, Stage, Error string
+		Done                                 int64 `json:"bytes_done"`
+		Total                                int64 `json:"bytes_total"`
+		Size                                 int64
+		CreatedAt                            int64 `json:"created_at"`
+	}
+	if json.Unmarshal([]byte(raw), &got) != nil || len(got) != 3 || strings.Contains(raw, "test-token") ||
+		got[0].Index != 1 || got[0].TaskID != "job-3" || got[0].CreatedAt != 1800000000001 || got[0].Type != "url" ||
+		got[0].Status != "running" || got[0].Stage != "upload" || got[0].Done != 10 || got[0].Total != 20 ||
+		got[1].Index != 2 || got[1].TaskID != "job-2" || got[1].Type != "docker" || got[1].Filename != "sample.tar" || got[1].Size != 42 ||
+		got[2].Index != 3 || got[2].TaskID != "job-1" || got[2].Status != "failed" || !strings.Contains(got[2].Error, "failed") {
+		t.Fatal(raw)
+	}
+}
+
+func TestTunnelListPageBoundary(t *testing.T) {
+	rows := make([]string, 200)
+	for i := range rows {
+		rows[i] = fmt.Sprintf(`{"id":"task-%d","status":"queued","type":"url","createdAt":%d}`, i, 200-i)
+	}
+	full := `{"list":[` + strings.Join(rows, ",") + `]`
+	t.Run("empty", func(t *testing.T) {
+		expectTunnelList(t, `{"list":[]}`)
+		if raw := invoke(t, 0, "tunnel", "--list"); raw != "[]" {
+			t.Fatal(raw)
+		}
+	})
+	t.Run("legacy worker at capacity", func(t *testing.T) {
+		expectTunnelList(t, full+"}")
+		expectTunnelError(t, "api_error", "--list")
+	})
+	t.Run("exactly 200", func(t *testing.T) {
+		expectTunnelList(t, full+`,"nextCursor":""}`)
+		raw := invoke(t, 0, "tunnel", "--list")
+		var got []struct{ Index int }
+		if json.Unmarshal([]byte(raw), &got) != nil || len(got) != 200 || got[199].Index != 200 {
+			t.Fatalf("expected 200 indexed items, got %d", len(got))
+		}
+	})
+}
+
+func TestTunnelListErrors(t *testing.T) {
+	const first = `{"list":[{"id":"job-1","status":"running"}],"nextCursor":"cursor-1"}`
+	for _, tc := range []struct {
+		name, code string
+		pages      []string
+	}{
+		{"invalid JSON", "invalid_response", []string{"test-token"}},
+		{"no list", "invalid_response", []string{`{"list":null}`}},
+		{"bad ID", "invalid_response", []string{`{"list":[{"id":"../a","status":"running"}]}`}},
+		{"bad state", "invalid_response", []string{`{"list":[{"id":"job-1","status":"?"}]}`}},
+		{"empty with cursor", "invalid_response", []string{`{"list":[],"nextCursor":"cursor-1"}`}},
+		{"cursor repeats", "invalid_response", []string{first, strings.Replace(first, "job-1", "job-2", 1)}},
+		{"missing pagination metadata", "invalid_response", []string{first, `{"list":[]}`}},
+		{"duplicate ID", "invalid_response", []string{first, `{"list":[{"id":"job-1","status":"success"}],"nextCursor":""}`}},
+		{"second page denied", "auth_failed", []string{first, `{"error":302,"location":"test-token"}`}},
+		{"read failure", "api_error", []string{first, `{"error":500}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			expectTunnelList(t, tc.pages...)
+			expectTunnelError(t, tc.code, "--list")
+		})
+	}
 }

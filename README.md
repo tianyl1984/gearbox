@@ -109,12 +109,15 @@ gearbox tunnel --add "https://example.com/file.zip"
 ```
 
 ```sh
+gearbox tunnel --list
 gearbox tunnel --status 2572f232-6338-43e0-87f6-7246cddc9a14
 gearbox tunnel --url 2572f232-6338-43e0-87f6-7246cddc9a14
 gearbox tunnel --download 2572f232-6338-43e0-87f6-7246cddc9a14
 gearbox tunnel --download 2572f232-6338-43e0-87f6-7246cddc9a14 --output "./本地副本.zip"
 ```
 
+- `--list` 自动翻页，按创建时间从新到旧列出所有状态的中转任务，空列表返回 `[]`。每项包含单个任务的状态和进度，另有从 1 开始的 `index`、任务类型 `type`（`url` 或 `docker`）和创建时间 `created_at`（Unix 毫秒）。后续操作使用对应的 `task_id`。列表省略源地址和下载直链。
+- 旧版 Worker 最多返回 200 条。若返回满 200 条且缺少分页信息，CLI 会提示升级 Worker。部署支持 `nextCursor` 的 Worker 后即可查询全部记录。
 - `--status` 查询一次。状态为 `queued`（排队）、`dispatched`（已下发）或 `running`（执行中）时可稍后再查。`bytes_done` 和 `bytes_total` 对应当前 `stage`，总量为 0 时暂不计算百分比。`failed` 或 `canceled` 表示任务已结束，可查看返回的 `error`。
 - `success` 后，`--url` 返回 `download_url`，`--download` 直接从文件地址下载，不携带 Worker 令牌。两个操作都不会等待中转完成。
 - 默认保存到当前目录，优先采用任务文件名，缺失时取直链路径的文件名，再缺失时使用任务 ID。`--output` 指定含文件名的本地路径，父目录需已存在。下载会核对服务报告的文件大小，不覆盖同名文件。成功返回 `task_id`、`path` 和字节数 `size`。
@@ -416,7 +419,7 @@ CLI 核验的是 Driller 保存的规则。当前 `cf-worker-driller/server/conf
 - 删除前运行 `gearbox aliyunpan file --delete <云盘绝对路径> --dry-run`，核对 `path` 和 `file_id`，向用户确认待移入回收站的条目。
 - 查阿里云盘下载进度时运行 `gearbox aliyunpan task --list`。仅在用户要求清理已结束的上传和下载记录时运行 `gearbox aliyunpan task --clear`。预览时加 `--dry-run`。
 - 用 `gearbox aria2 --add` 提交链接，用 `--torrent` 上传种子。查询进度用 `--list` 或 `--status <GID>`。清理 aria2 已完成记录用 `gearbox aria2 --clear`，预览时加 `--dry-run`。
-- 文件中转用 `gearbox tunnel --add` 提交链接，保留 `task_id` 用于后续操作。成功后按需用 `--url` 获取直链或 `--download` 保存到本地。删除中转记录前可用 `--delete <任务 ID> --dry-run` 核对状态。
+- 文件中转用 `gearbox tunnel --add` 提交链接，或用 `gearbox tunnel --list` 查询全部任务，保留 `task_id` 用于后续操作。成功后按需用 `--url` 获取直链或 `--download` 保存到本地。删除中转记录前可用 `--delete <任务 ID> --dry-run` 核对状态。
 - `gearbox driller group --help` 和 `gearbox driller rule --help` 输出 JSON。调用进程时可以把整个 JSON 对象序列化为一个参数，或给 `--add`、`--update` 传 `-` 并通过标准输入写入 JSON。避免将用户输入拼接成 shell 命令。
 - 先用 `--search` 获取候选项，核对分组名称或规则匹配条件和 ID。搜索可能返回多条结果，不应直接选第一条。
 - Driller 写操作均可加 `--dry-run`。预览会读取当前配置和远程记录，不调用写接口。预览不会锁定记录，实际执行时会重新读取。

@@ -17,6 +17,7 @@ type task struct {
 	ID, Status, Filename, Stage string
 	Type, URL, DownloadURL      string
 	Transferred, Total          int64
+	CreatedAt                   int64
 	Size                        *int64
 	Error                       string
 }
@@ -38,12 +39,14 @@ func (t *task) summary() map[string]any {
 }
 
 type response struct {
-	Task  *task
-	OK    bool
-	Error json.RawMessage
+	Task       *task
+	List       []task
+	NextCursor *string
+	OK         bool
+	Error      json.RawMessage
 }
 
-func post(c *api.Client, method string, payload map[string]string) (*response, error) {
+func post(c *api.Client, method string, payload any) (*response, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -86,7 +89,7 @@ func post(c *api.Client, method string, payload map[string]string) (*response, e
 }
 
 func requestError(method, code, format string, args ...any) error {
-	if method != "taskGet" {
+	if method == "taskSubmit" || method == "taskDelete" {
 		code = "write_unconfirmed"
 		format += "，操作可能已生效，请先核对中转任务"
 	}
@@ -98,15 +101,70 @@ func getTask(c *api.Client, id string) (*task, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := result.Task
-	if t == nil || t.ID != id || t.Transferred < 0 || t.Total < 0 || (t.Size != nil && *t.Size < 0) {
-		return nil, cli.Errorf("invalid_response", "中转服务返回的任务 ID 或字节数无效")
+	if result.Task == nil || result.Task.ID != id {
+		return nil, cli.Errorf("invalid_response", "中转服务返回的任务 ID 与请求不一致")
+	}
+	if err := result.Task.validate(); err != nil {
+		return nil, err
+	}
+	return result.Task, nil
+}
+
+func (t *task) validate() error {
+	if !taskIDPattern.MatchString(t.ID) || t.Transferred < 0 || t.Total < 0 || (t.Size != nil && *t.Size < 0) {
+		return cli.Errorf("invalid_response", "中转服务返回的任务 ID 或字节数无效")
 	}
 	switch t.Status {
 	case "queued", "dispatched", "running", "success", "failed", "canceled":
-		return t, nil
+		return nil
 	default:
-		return nil, cli.Errorf("invalid_response", "中转服务返回的任务状态无效")
+		return cli.Errorf("invalid_response", "中转服务返回的任务状态无效")
+	}
+}
+
+func listTasks(c *api.Client) ([]map[string]any, error) {
+	query := struct {
+		Limit  int    `json:"limit"`
+		Cursor string `json:"cursor,omitempty"`
+	}{Limit: 200}
+	tasks := []map[string]any{}
+	seen := make(map[string]bool)
+	for {
+		page, err := post(c, "taskList", query)
+		if err != nil {
+			return nil, err
+		}
+		if page.List == nil || len(page.List) > query.Limit || (query.Cursor != "" && page.NextCursor == nil) {
+			return nil, cli.Errorf("invalid_response", "中转任务列表格式错误")
+		}
+		for _, t := range page.List {
+			if err := t.validate(); err != nil {
+				return nil, err
+			}
+			if seen[t.ID] {
+				return nil, cli.Errorf("invalid_response", "中转任务列表包含重复 ID，请重新查询")
+			}
+			seen[t.ID] = true
+			item := t.summary()
+			item["index"] = len(tasks) + 1
+			item["type"] = t.Type
+			item["created_at"] = t.CreatedAt
+			tasks = append(tasks, item)
+		}
+		// 旧版 Worker 仅返回最近 200 条，没有 nextCursor，满页时无法判断是否还有历史任务。
+		if page.NextCursor == nil {
+			if len(page.List) == query.Limit {
+				return nil, cli.Errorf("api_error", "中转服务返回了 200 条任务，无法确认列表是否完整，请升级 Worker 以支持分页")
+			}
+			return tasks, nil
+		}
+		if *page.NextCursor == "" {
+			return tasks, nil
+		}
+		if len(page.List) == 0 || *page.NextCursor == query.Cursor {
+			return nil, cli.Errorf("invalid_response", "中转任务列表的分页游标无效")
+		}
+		query.Cursor = *page.NextCursor
 	}
 }
 
