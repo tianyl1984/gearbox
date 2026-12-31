@@ -99,7 +99,7 @@ func TestFirstRun(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &template) != nil {
 		t.Fatalf("unexpected template %q, %v", data, err)
 	}
-	for _, name := range []string{"driller", "aliyunpan"} {
+	for _, name := range []string{"driller", "aliyunpan", "tunnel"} {
 		if template[name].Host != "https://xxx" || template[name].Token != "xxx" {
 			t.Fatalf("missing %s placeholders in template %q", name, data)
 		}

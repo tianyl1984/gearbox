@@ -72,14 +72,59 @@ gearbox update
   "aria2": {
     "host": "http://127.0.0.1:6800/jsonrpc",
     "token": ""
+  },
+  "tunnel": {
+    "host": "https://tunnel.example.com",
+    "token": "xxx"
   }
 }
 ```
 
 - `driller.host` 填 Worker 地址，`driller.token` 填 Worker 的 API 令牌。
 - `aliyunpan.host` 填 `aliyunpan webui` 服务地址，远程访问建议使用 HTTPS。`aliyunpan.token` 填服务启动时设置的 `ALIYUNPAN_WEBUI_API_TOKEN` 值。该令牌与网页登录口令分开配置。服务端还需要登录阿里云盘账号。
-- Driller 和阿里云盘的地址都省略 `/api/...`，令牌都省略 `Bearer` 前缀。
+- `tunnel.host` 填文件中转 Worker 地址，`tunnel.token` 填 Worker 的 `authdata` 中 `api-token` 的一个令牌。
+- Driller、阿里云盘和文件中转的地址都省略 `/api/...`，令牌都省略 `Bearer` 前缀。
 - `aria2.host` 填 [aria2 JSON-RPC](https://aria2.github.io/manual/en/html/aria2c.html#rpc-interface) 的 HTTP(S) 地址。只填主机和端口时自动补上 `/jsonrpc`，使用反向代理时填写完整路径。`aria2.token` 填服务端 `--rpc-secret` 的值，省略 `token:` 前缀。未设置密钥时留空。远程连接建议使用 HTTPS 并设置密钥。
+
+## 文件中转下载
+
+用 `gearbox tunnel` 将 HTTP(S) 地址提交给文件中转 Worker。远端进程下载源文件并上传到对象存储，成功后可以获取直链或把文件保存到运行 Gearbox 的机器。
+
+```sh
+gearbox tunnel --help
+gearbox tunnel --add "https://example.com/file.zip"
+```
+
+提交后立即回读一次任务，返回如下 JSON。后续操作请换成上一步返回的 `task_id`，无需重复提交。
+
+```json
+{
+  "task_id": "2572f232-6338-43e0-87f6-7246cddc9a14",
+  "status": "queued",
+  "filename": "",
+  "stage": "",
+  "bytes_done": 0,
+  "bytes_total": 0
+}
+```
+
+```sh
+gearbox tunnel --status 2572f232-6338-43e0-87f6-7246cddc9a14
+gearbox tunnel --url 2572f232-6338-43e0-87f6-7246cddc9a14
+gearbox tunnel --download 2572f232-6338-43e0-87f6-7246cddc9a14
+gearbox tunnel --download 2572f232-6338-43e0-87f6-7246cddc9a14 --output "./本地副本.zip"
+```
+
+- `--status` 查询一次。状态为 `queued`（排队）、`dispatched`（已下发）或 `running`（执行中）时可稍后再查。`bytes_done` 和 `bytes_total` 对应当前 `stage`，总量为 0 时暂不计算百分比。`failed` 或 `canceled` 表示任务已结束，可查看返回的 `error`。
+- `success` 后，`--url` 返回 `download_url`，`--download` 直接从文件地址下载，不携带 Worker 令牌。两个操作都不会等待中转完成。
+- 默认保存到当前目录，优先采用任务文件名，缺失时取直链路径的文件名，再缺失时使用任务 ID。`--output` 指定含文件名的本地路径，父目录需已存在。下载会核对服务报告的文件大小，不覆盖同名文件。成功返回 `task_id`、`path` 和字节数 `size`。
+
+删除前可先预览。实际删除会尝试取消进行中的任务并移除记录，保留对象存储中的文件和已下载的本地文件。仅在回读确认记录不存在后返回 `changed: true`。
+
+```sh
+gearbox tunnel --delete 2572f232-6338-43e0-87f6-7246cddc9a14 --dry-run
+gearbox tunnel --delete 2572f232-6338-43e0-87f6-7246cddc9a14
+```
 
 ## 用 aria2 下载
 
@@ -371,6 +416,7 @@ CLI 核验的是 Driller 保存的规则。当前 `cf-worker-driller/server/conf
 - 删除前运行 `gearbox aliyunpan file --delete <云盘绝对路径> --dry-run`，核对 `path` 和 `file_id`，向用户确认待移入回收站的条目。
 - 查阿里云盘下载进度时运行 `gearbox aliyunpan task --list`。仅在用户要求清理已结束的上传和下载记录时运行 `gearbox aliyunpan task --clear`。预览时加 `--dry-run`。
 - 用 `gearbox aria2 --add` 提交链接，用 `--torrent` 上传种子。查询进度用 `--list` 或 `--status <GID>`。清理 aria2 已完成记录用 `gearbox aria2 --clear`，预览时加 `--dry-run`。
+- 文件中转用 `gearbox tunnel --add` 提交链接，保留 `task_id` 用于后续操作。成功后按需用 `--url` 获取直链或 `--download` 保存到本地。删除中转记录前可用 `--delete <任务 ID> --dry-run` 核对状态。
 - `gearbox driller group --help` 和 `gearbox driller rule --help` 输出 JSON。调用进程时可以把整个 JSON 对象序列化为一个参数，或给 `--add`、`--update` 传 `-` 并通过标准输入写入 JSON。避免将用户输入拼接成 shell 命令。
 - 先用 `--search` 获取候选项，核对分组名称或规则匹配条件和 ID。搜索可能返回多条结果，不应直接选第一条。
 - Driller 写操作均可加 `--dry-run`。预览会读取当前配置和远程记录，不调用写接口。预览不会锁定记录，实际执行时会重新读取。
@@ -413,10 +459,11 @@ printf '%s' '{"id":42,"strategy":"DIRECT"}' | gearbox driller rule --update - --
 | `config_error`、`auth_failed` | 检查本地配置或令牌 |
 | `not_logged_in` | 在 WebUI 中登录阿里云盘账号 |
 | `permission_denied` | 检查 WebUI 允许访问的目录是否包含固定下载目录 |
-| `download_failed` | 下载任务失败或已取消，用 aria2 的 `--status <GID>` 或阿里云盘 WebUI 核对详情 |
+| `task_not_ready` | 文件尚未中转完成，稍后用 `gearbox tunnel --status <任务 ID>` 查询 |
+| `download_failed` | 用对应服务的 `--status` 或阿里云盘 WebUI 核对任务。下载到本地失败时检查网络、目录权限和可用空间 |
 | `delete_failed` | 按 `items` 逐项核对云盘删除结果，保留已成功项的记录 |
-| `not_found` | 核对 aria2 任务 GID、云盘路径和服务地址，或重新查询 Driller 目标并确认 ID |
-| `conflict` | 云盘重命名时选择未占用的新名称。Driller 存在同名分组或同类型和匹配条件的规则时，核对后按 ID 操作 |
+| `not_found` | 核对中转任务 ID、aria2 任务 GID、云盘路径和服务地址，或重新查询 Driller 目标并确认 ID |
+| `conflict` | 下载到本地或云盘重命名时选择未占用的新名称。Driller 存在同名分组或同类型和匹配条件的规则时，核对后按 ID 操作 |
 | `write_unconfirmed` | 写入可能已生效，先查询核对，避免直接重试 |
 | `api_error`、`request_failed`、`invalid_response` | 检查服务地址、网络和接口响应 |
 | `internal_error` | 检查 CLI 运行环境和输出通道 |

@@ -61,6 +61,7 @@ func createTemplate(path string) error {
 		"driller":   placeholder,
 		"aliyunpan": placeholder,
 		"aria2":     {Host: placeholder.Host},
+		"tunnel":    placeholder,
 	})
 	return errors.Join(err, file.Close())
 }

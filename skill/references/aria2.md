@@ -1,6 +1,6 @@
 # aria2 下载任务
 
-直接运行 `gearbox aria2` 加操作选项。用户提到下载链接、磁力链接、种子文件或 GID 时使用 aria2。阿里云盘的云盘路径和传输任务由 [aliyunpan](aliyunpan.md) 管理。清理前若服务指代不明，先明确目标。
+直接运行 `gearbox aria2` 加操作选项。用户要求在 aria2 服务器下载链接，或提到磁力链接、种子文件或 GID 时使用 aria2。中转下载、获取中转直链或将中转文件保存到本地用 [tunnel](tunnel.md)。阿里云盘的云盘路径和传输任务由 [aliyunpan](aliyunpan.md) 管理。清理前若服务指代不明，先明确目标。
 
 ## 新增下载
 

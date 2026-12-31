@@ -1,6 +1,6 @@
 ---
 name: gearbox
-description: 在 macOS 或 Windows 上安装 Gearbox、查看版本、同时更新 CLI 和 Skill。用 aria2 下载链接、磁力链接或本地种子，查询任务进度、清理已完成记录。浏览阿里云盘（aliyunpan），按序号或路径重命名、删除文件和文件夹或下载到服务器，提供改名建议，查看下载进度，清理已结束的传输任务。管理 Driller 代理分组和分流规则，包括查询、配置节点过滤、设置直连或阻断、指定代理组、调整排序、启停和删除。
+description: 在 macOS 或 Windows 上安装 Gearbox、查看版本、同时更新 CLI 和 Skill。通过 tunnel 中转下载文件、查询任务状态、获取直链、保存到本地或删除任务。用 aria2 下载链接、磁力链接或本地种子，查询任务进度、清理已完成记录。浏览阿里云盘（aliyunpan），按序号或路径重命名、删除文件和文件夹或下载到服务器，提供改名建议，查看下载进度，清理已结束的传输任务。管理 Driller 代理分组和分流规则，包括查询、配置节点过滤、设置直连或阻断、指定代理组、调整排序、启停和删除。
 metadata:
   version: "__VERSION__"
 ---
@@ -28,6 +28,7 @@ metadata:
 
 ## 业务文档
 
+- [文件中转下载](references/tunnel.md)（提交 HTTP(S) 地址、按任务 ID 查询状态、获取直链、下载到本地和删除任务记录）
 - [aria2 下载任务](references/aria2.md)（提交下载地址、磁力链接或本地种子，按 GID 查询进度，仅清理已完成记录）
 - [阿里云盘文件与任务管理](references/aliyunpan.md)（按序号浏览、下载、重命名或删除，查看下载进度，清理已结束的传输记录。未指定新名称时由 Skill 建议。重命名和删除前先预览并向用户确认）
 - [Driller 代理分组与分流规则](references/driller.md)
